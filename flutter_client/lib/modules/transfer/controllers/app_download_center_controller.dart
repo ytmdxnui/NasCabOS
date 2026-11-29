@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:video_thumbnail/video_thumbnail.dart';
 
 import '../../../utils/file_util.dart';
+import '../../../utils/download_dir_util.dart';
 import '../../../utils/toast_util.dart';
 import '../models/transfer_task.dart';
 import '../storage/download_history_storage.dart';
@@ -56,6 +57,10 @@ class AppDownloadCenterController extends GetxController {
   final DownloadController downloadController;
 
   final RxString downloadDirPath = ''.obs;
+
+  /// 是否使用用户在设置中自定义的下载目录（false = 默认目录）
+  final RxBool usingCustomDownloadDir = false.obs;
+
   final RxList<DownloadedFileEntry> downloadedFiles =
       <DownloadedFileEntry>[].obs;
   final RxBool isRefreshingFiles = false.obs;
@@ -71,13 +76,15 @@ class AppDownloadCenterController extends GetxController {
   @override
   void onInit() {
     super.onInit();
-    _initDownloadDir();
     _tasksWorker = ever<List<dynamic>>(downloadController.tasks, (_) {
       _refreshDebounce?.cancel();
       _refreshDebounce = Timer(const Duration(milliseconds: 600), () {
         loadFirstPage();
       });
     });
+    if (!kIsWeb) {
+      loadFirstPage();
+    }
   }
 
   @override
@@ -87,15 +94,17 @@ class AppDownloadCenterController extends GetxController {
     super.onClose();
   }
 
-  Future<void> _initDownloadDir() async {
+  /// 每次刷新列表时同步一次下载目录，保证设置里改完目录后展示与删除映射都跟随最新值。
+  Future<void> _refreshDownloadDir() async {
     if (Platform.isAndroid || Platform.isIOS) {
-      final appDir = await getApplicationDocumentsDirectory();
-      final dir = p.join(appDir.path, 'NasCabDownload');
+      usingCustomDownloadDir.value =
+          DownloadDirUtil.configured.trim().isNotEmpty;
+      final dir = await DownloadDirUtil.resolveMobileDir();
       downloadDirPath.value = dir;
-      await Directory(dir).create(recursive: true);
-    }
-    if (!kIsWeb) {
-      await loadFirstPage();
+      try {
+        final d = Directory(dir);
+        if (!await d.exists()) await d.create(recursive: true);
+      } catch (_) {}
     }
   }
 
@@ -136,6 +145,7 @@ class AppDownloadCenterController extends GetxController {
     if (isRefreshingFiles.value) return;
     isRefreshingFiles.value = true;
     try {
+      await _refreshDownloadDir();
       _nextOffset = 0;
       hasMore.value = true;
       final rows = await DownloadHistoryStorage.instance.page(

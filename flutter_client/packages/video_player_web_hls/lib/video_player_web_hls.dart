@@ -147,6 +147,14 @@ class VideoPlayerPluginHls extends VideoPlayerPlatform {
     return _player(textureId).setOptions(options);
   }
 
+  /// 设置 video 元素的 object-fit（contain/cover/fill），供画面适配模式使用。
+  /// 不在 [VideoPlayerPlatform] 基类接口中，调用方需按类型判断后强转。
+  Future<void> setObjectFit(int textureId, String fit) {
+    final player = _videoPlayers[textureId];
+    player?.setObjectFit(fit);
+    return Future<void>.value();
+  }
+
   // Retrieves a [VideoPlayer] by its internal `id`.
   // It must have been created earlier from the [create] method.
   VideoPlayer _player(int id) {

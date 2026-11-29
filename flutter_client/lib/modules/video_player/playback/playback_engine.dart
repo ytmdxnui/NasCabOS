@@ -46,6 +46,11 @@ abstract class PlaybackEngine extends ChangeNotifier {
   /// 绑定原生 PlatformView（由 [PlaybackVideoSurface] 在创建后调用）。
   Future<void> attachNativeView(int viewId);
 
+  /// 原生画面适配模式：normal=等比留黑边 / stretch=等比放大铺满裁边 /
+  /// fill=不保比例铺满。仅 Media3 实现（PlayerView.setResizeMode），
+  /// FVP/Web 由 [PlaybackVideoSurface] 布局实现，默认 no-op。
+  void applyVideoFit(String mode) {}
+
   /// 不销毁原生视图，仅更换播放地址（默认不支持）。
   Future<void> switchSource({
     required Uri uri,

@@ -10,26 +10,7 @@ class AppVideoCenterControls extends GetView<PlayerController> {
     return Stack(
       alignment: Alignment.center,
       children: [
-        // 中间播放按钮 (仅暂停时显示，或作为指示)
-        Obx(() {
-          if (controller.isLocked.value) return const SizedBox.shrink();
-          if (!controller.showControls.value) return const SizedBox.shrink();
-          return Container(
-            decoration: BoxDecoration(
-              color: Colors.black45,
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 2),
-            ),
-            child: IconButton(
-              iconSize: 48,
-              icon: Icon(
-                controller.isPlaying.value ? Icons.pause : Icons.play_arrow,
-                color: Colors.white,
-              ),
-              onPressed: controller.togglePlay,
-            ),
-          );
-        }),
+        // 中央播放按钮已移除：单点画面即暂停/播放（见 AppVideoGestureLayer）
 
         // 锁屏按钮 (左侧)
         Obx(

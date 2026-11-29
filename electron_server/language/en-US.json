@@ -264,7 +264,19 @@
       "SUBTITLE_CONFIG_SAVED": "Subtitle settings saved",
       "TRANSCODE_TEMP_DIR_NOT_EXIST": "Transcode temp directory does not exist",
       "TRANSCODE_TEMP_DIR_NOT_DIR": "Transcode temp path is not a directory",
-      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "Transcode temp directory is not writable"
+      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "Transcode temp directory is not writable",
+      "FEED_FETCH_SUCCESS": "Feed fetched successfully",
+      "FEED_FETCH_FAILED": "Failed to fetch feed",
+      "FEED_NO_VALID_PATH": "No playable video library path",
+      "PLAYED_REPORT_FAILED": "Failed to record play count",
+      "DISLIKE_ADD_SUCCESS": "Marked as disliked",
+      "DISLIKE_ADD_FAILED": "Failed to mark as disliked",
+      "DISLIKE_REMOVE_SUCCESS": "Dislike removed",
+      "DISLIKE_REMOVE_FAILED": "Failed to remove dislike",
+      "DISLIKE_STATS_FAILED": "Failed to load dislike statistics",
+      "DISLIKE_BATCH_DELETE_SUCCESS": "Batch delete succeeded",
+      "DISLIKE_BATCH_DELETE_FAILED": "Batch delete failed",
+      "DISLIKE_INDEX_NOT_FOUND": "Video index not found"
     },
     "book": {
       "BOOK_SOURCE_LIST_SUCCESS": "Book sources fetched successfully",
@@ -368,7 +380,8 @@
       "ERROR": "Error occurred",
       "NOT_FOUND": "Not found",
       "UNAUTHORIZED": "Unauthorized",
-      "FORBIDDEN": "Forbidden"
+      "FORBIDDEN": "Forbidden",
+      "PARAM_ERROR": "Invalid parameters"
     },
     "mediaTool": {
       "INVALID_PARAMS": "Invalid params",

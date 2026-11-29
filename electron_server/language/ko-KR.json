@@ -249,7 +249,19 @@
       "SUBTITLE_CONFIG_SAVED": "Subtitle settings saved",
       "TRANSCODE_TEMP_DIR_NOT_EXIST": "트랜스코드 임시 디렉토리가 존재하지 않음",
       "TRANSCODE_TEMP_DIR_NOT_DIR": "트랜스코드 임시 경로가 디렉토리가 아님",
-      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "트랜스코드 임시 디렉토리에 쓸 수 없음"
+      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "트랜스코드 임시 디렉토리에 쓸 수 없음",
+      "FEED_FETCH_SUCCESS": "피드를 성공적으로 가져왔습니다",
+      "FEED_FETCH_FAILED": "피드 가져오기 실패",
+      "FEED_NO_VALID_PATH": "재생 가능한 비디오 라이브러리 경로가 없습니다",
+      "PLAYED_REPORT_FAILED": "재생 횟수 기록 실패",
+      "DISLIKE_ADD_SUCCESS": "싫어요로 표시했습니다",
+      "DISLIKE_ADD_FAILED": "싫어요 표시 실패",
+      "DISLIKE_REMOVE_SUCCESS": "싫어요를 해제했습니다",
+      "DISLIKE_REMOVE_FAILED": "싫어요 해제 실패",
+      "DISLIKE_STATS_FAILED": "싫어요 통계를 가져오지 못했습니다",
+      "DISLIKE_BATCH_DELETE_SUCCESS": "일괄 삭제 성공",
+      "DISLIKE_BATCH_DELETE_FAILED": "일괄 삭제 실패",
+      "DISLIKE_INDEX_NOT_FOUND": "비디오 인덱스가 존재하지 않습니다"
     },
     "book": {
       "BOOK_SOURCE_LIST_SUCCESS": "도서 소스를 성공적으로 가져옴",
@@ -352,7 +364,8 @@
       "ERROR": "오류 발생",
       "NOT_FOUND": "찾을 수 없음",
       "UNAUTHORIZED": "인증되지 않음",
-      "FORBIDDEN": "금지됨"
+      "FORBIDDEN": "금지됨",
+      "PARAM_ERROR": "잘못된 매개변수"
     },
     "mediaTool": {
       "INVALID_PARAMS": "잘못된 매개변수",

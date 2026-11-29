@@ -249,7 +249,19 @@
       "SUBTITLE_CONFIG_SAVED": "Subtitle settings saved",
       "TRANSCODE_TEMP_DIR_NOT_EXIST": "ไม่มีไดเรกทอรีชั่วคราวสำหรับการแปลงรหัส",
       "TRANSCODE_TEMP_DIR_NOT_DIR": "พาธชั่วคราวสำหรับการแปลงรหัสไม่ใช่ไดเรกทอรี",
-      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "ไดเรกทอรีชั่วคราวสำหรับการแปลงรหัสไม่สามารถเขียนได้"
+      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "ไดเรกทอรีชั่วคราวสำหรับการแปลงรหัสไม่สามารถเขียนได้",
+      "FEED_FETCH_SUCCESS": "ดึงฟีดสำเร็จ",
+      "FEED_FETCH_FAILED": "ดึงฟีดล้มเหลว",
+      "FEED_NO_VALID_PATH": "ไม่มีพาธคลังวิดีโอที่เล่นได้",
+      "PLAYED_REPORT_FAILED": "บันทึกจำนวนครั้งที่เล่นล้มเหลว",
+      "DISLIKE_ADD_SUCCESS": "ทำเครื่องหมายไม่ชอบแล้ว",
+      "DISLIKE_ADD_FAILED": "ทำเครื่องหมายไม่ชอบล้มเหลว",
+      "DISLIKE_REMOVE_SUCCESS": "ยกเลิกเครื่องหมายไม่ชอบแล้ว",
+      "DISLIKE_REMOVE_FAILED": "ยกเลิกเครื่องหมายไม่ชอบล้มเหลว",
+      "DISLIKE_STATS_FAILED": "ดึงสถิติไม่ชอบล้มเหลว",
+      "DISLIKE_BATCH_DELETE_SUCCESS": "ลบแบบกลุ่มสำเร็จ",
+      "DISLIKE_BATCH_DELETE_FAILED": "ลบแบบกลุ่มล้มเหลว",
+      "DISLIKE_INDEX_NOT_FOUND": "ไม่พบดัชนีวิดีโอ"
     },
     "book": {
       "BOOK_SOURCE_LIST_SUCCESS": "ดึงไดเรกทอรีต้นทางหนังสือสำเร็จ",
@@ -352,7 +364,8 @@
       "ERROR": "เกิดข้อผิดพลาด",
       "NOT_FOUND": "ไม่พบ",
       "UNAUTHORIZED": "ไม่ได้รับอนุญาต",
-      "FORBIDDEN": "ห้ามเข้าถึง"
+      "FORBIDDEN": "ห้ามเข้าถึง",
+      "PARAM_ERROR": "พารามิเตอร์ไม่ถูกต้อง"
     },
     "mediaTool": {
       "INVALID_PARAMS": "พารามิเตอร์ผิดพลาด",

@@ -249,7 +249,19 @@
       "SUBTITLE_CONFIG_SAVED": "Subtitle settings saved",
       "TRANSCODE_TEMP_DIR_NOT_EXIST": "Direktori sementara transkode tidak ada",
       "TRANSCODE_TEMP_DIR_NOT_DIR": "Path sementara transkode bukan direktori",
-      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "Direktori sementara transkode tidak dapat ditulis"
+      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "Direktori sementara transkode tidak dapat ditulis",
+      "FEED_FETCH_SUCCESS": "Berhasil mengambil feed",
+      "FEED_FETCH_FAILED": "Gagal mengambil feed",
+      "FEED_NO_VALID_PATH": "Tidak ada jalur pustaka video yang dapat diputar",
+      "PLAYED_REPORT_FAILED": "Gagal mencatat jumlah pemutaran",
+      "DISLIKE_ADD_SUCCESS": "Ditandai sebagai tidak suka",
+      "DISLIKE_ADD_FAILED": "Gagal menandai sebagai tidak suka",
+      "DISLIKE_REMOVE_SUCCESS": "Tanda tidak suka dihapus",
+      "DISLIKE_REMOVE_FAILED": "Gagal menghapus tanda tidak suka",
+      "DISLIKE_STATS_FAILED": "Gagal mengambil statistik tidak suka",
+      "DISLIKE_BATCH_DELETE_SUCCESS": "Penghapusan massal berhasil",
+      "DISLIKE_BATCH_DELETE_FAILED": "Penghapusan massal gagal",
+      "DISLIKE_INDEX_NOT_FOUND": "Indeks video tidak ditemukan"
     },
     "book": {
       "BOOK_SOURCE_LIST_SUCCESS": "Sumber buku berhasil diambil",
@@ -352,7 +364,8 @@
       "ERROR": "Terjadi kesalahan",
       "NOT_FOUND": "Tidak ditemukan",
       "UNAUTHORIZED": "Tidak diizinkan",
-      "FORBIDDEN": "Dilarang"
+      "FORBIDDEN": "Dilarang",
+      "PARAM_ERROR": "Parameter tidak valid"
     },
     "mediaTool": {
       "INVALID_PARAMS": "Parameter tidak valid",

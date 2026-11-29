@@ -186,6 +186,11 @@ class _VideoDetailActionsSectionState extends State<VideoDetailActionsSection> {
                                 (m['nfo_name']?.toString() ?? '').trim().isNotEmpty
                                 ? m['nfo_name']?.toString() ?? ''
                                 : m['filename']?.toString() ?? '',
+                            // 播放器据此定位索引行并显示喜爱/不喜爱图标
+                            if (ctrl.indexId > 0) 'indexId': ctrl.indexId,
+                            'isFavorite': _effectiveFavorite,
+                            if (m['is_disliked'] != null)
+                              'isDisliked': m['is_disliked'] == true,
                           },
                         ],
                         initialIndex: 0,

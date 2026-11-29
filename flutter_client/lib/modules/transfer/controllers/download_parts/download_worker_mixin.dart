@@ -153,6 +153,8 @@ mixin DownloadWorkerMixin on DesktopDownloadWorkerMixin {
   }
 
   /// 将已下载文件写入系统公共「下载」目录（Android 10+ 走 MediaStore，低版本直接写公共目录）。
+  /// 仅在未设置自定义下载目录（默认落应用私有目录）时执行；
+  /// 用户已在设置中指定下载目录时跳过，避免同一文件在旧公共目录里再多一份副本。
   Future<String?> _exposeAndroidDownloadInPublicStorage({
     required String sourcePath,
     required int childrenCount,
@@ -160,6 +162,7 @@ mixin DownloadWorkerMixin on DesktopDownloadWorkerMixin {
     required String parentLocalPath,
   }) async {
     if (!Platform.isAndroid) return null;
+    if (DownloadDirUtil.configured.trim().isNotEmpty) return null;
     try {
       final src = File(sourcePath);
       if (!await src.exists()) return null;
@@ -183,7 +186,7 @@ mixin DownloadWorkerMixin on DesktopDownloadWorkerMixin {
           : 'NasCabDownload';
       final sub = relDir == null ? baseSharedDir : p.join(baseSharedDir, relDir);
 
-      return AndroidPublicDownloads.save(
+      return await AndroidPublicDownloads.save(
         sourcePath: sourcePath,
         fileName: p.basename(sourcePath),
         relativeDir: p.join('Download', sub),
@@ -247,12 +250,17 @@ mixin DownloadWorkerMixin on DesktopDownloadWorkerMixin {
   }
 
   /// 在已授权时把下载得到的图片/视频写入系统相册（iOS / Android）。
+  /// 用户已设置自定义下载目录时跳过，保持「一个文件只落一处」，不再往相册多写一份副本。
   Future<void> _saveDownloadedMediaToGalleryIfPermitted(
     String sourcePath, {
     required bool showToastOnFail,
   }) async {
     if (kIsWeb) return;
     if (!_isImagePath(sourcePath) && !_isVideoPath(sourcePath)) return;
+    if ((Platform.isAndroid || Platform.isIOS) &&
+        DownloadDirUtil.configured.trim().isNotEmpty) {
+      return;
+    }
 
     final ok = Platform.isIOS
         ? await _ensureIosAddToPhotosPermission()

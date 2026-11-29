@@ -12,7 +12,13 @@ class VideoFavoriteService {
   async addFavorite(user, indexId) {
     const uid = this._getUid(user);
     const safeIndexId = Number(indexId) || 0;
-    if (!uid || !safeIndexId) return { is_favorite: false };
+    if (!uid || !safeIndexId) return { is_favorite: false, is_disliked: false };
+
+    // 与「不喜爱」互斥
+    await this.knexVideo('video_dislike')
+      .where({ uid, index_id: safeIndexId })
+      .del()
+      .catch(() => {});
 
     const insertRow = {
       uid,
@@ -28,19 +34,33 @@ class VideoFavoriteService {
         await q;
       } catch (_) {}
     }
-    return { is_favorite: true };
+    return { is_favorite: true, is_disliked: false };
   }
 
   async removeFavorite(user, indexId) {
     const uid = this._getUid(user);
     const safeIndexId = Number(indexId) || 0;
-    if (!uid || !safeIndexId) return { is_favorite: false };
+    if (!uid || !safeIndexId) return { is_favorite: false, is_disliked: false };
 
     await this.knexVideo(this.tableName)
       .where({ uid, index_id: safeIndexId })
       .del()
       .catch(() => {});
-    return { is_favorite: false };
+    return { is_favorite: false, is_disliked: false };
+  }
+
+  async getDislikedIndexIdSet(user, indexIds) {
+    const uid = this._getUid(user);
+    const list = Array.isArray(indexIds) ? indexIds.map(v => Number(v) || 0).filter(v => v > 0) : [];
+    if (!uid || list.length === 0) return new Set();
+
+    const rows = await this.knexVideo('video_dislike')
+      .where({ uid })
+      .whereIn('index_id', list)
+      .select('index_id')
+      .catch(() => []);
+
+    return new Set((rows || []).map(r => Number(r && r.index_id) || 0).filter(v => v > 0));
   }
 
   async getFavoriteIndexIdSet(user, indexIds) {

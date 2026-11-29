@@ -249,7 +249,19 @@
       "SUBTITLE_CONFIG_SAVED": "Subtitle settings saved",
       "TRANSCODE_TEMP_DIR_NOT_EXIST": "Transcode-Temp-Verzeichnis existiert nicht",
       "TRANSCODE_TEMP_DIR_NOT_DIR": "Transcode-Temp-Pfad ist kein Verzeichnis",
-      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "Transcode-Temp-Verzeichnis ist nicht beschreibbar"
+      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "Transcode-Temp-Verzeichnis ist nicht beschreibbar",
+      "FEED_FETCH_SUCCESS": "Feed erfolgreich abgerufen",
+      "FEED_FETCH_FAILED": "Abruf des Feeds fehlgeschlagen",
+      "FEED_NO_VALID_PATH": "Kein wiedergabefähiger Videobibliothekspfad",
+      "PLAYED_REPORT_FAILED": "Wiedergabezähler konnte nicht erfasst werden",
+      "DISLIKE_ADD_SUCCESS": "Als „Gefällt mir nicht“ markiert",
+      "DISLIKE_ADD_FAILED": "Markierung als „Gefällt mir nicht“ fehlgeschlagen",
+      "DISLIKE_REMOVE_SUCCESS": "„Gefällt mir nicht“ entfernt",
+      "DISLIKE_REMOVE_FAILED": "Entfernen von „Gefällt mir nicht“ fehlgeschlagen",
+      "DISLIKE_STATS_FAILED": "Statistik zu „Gefällt mir nicht“ konnte nicht geladen werden",
+      "DISLIKE_BATCH_DELETE_SUCCESS": "Massenlöschung erfolgreich",
+      "DISLIKE_BATCH_DELETE_FAILED": "Massenlöschung fehlgeschlagen",
+      "DISLIKE_INDEX_NOT_FOUND": "Videoindex nicht gefunden"
     },
     "book": {
       "BOOK_SOURCE_LIST_SUCCESS": "Buchquellen erfolgreich abgerufen",
@@ -352,7 +364,8 @@
       "ERROR": "Fehler aufgetreten",
       "NOT_FOUND": "Nicht gefunden",
       "UNAUTHORIZED": "Nicht autorisiert",
-      "FORBIDDEN": "Verboten"
+      "FORBIDDEN": "Verboten",
+      "PARAM_ERROR": "Ungültige Parameter"
     },
     "mediaTool": {
       "INVALID_PARAMS": "Ungültige Parameter",

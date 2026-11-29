@@ -11,6 +11,7 @@ import 'core/languages/language_service.dart';
 import 'core/theme/light_theme.dart'; // 导入浅色主题
 import 'core/theme/dark_theme.dart'; // 导入深色主题
 import 'package:get/get.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'core/routes/app_routes.dart';
 import 'core/api/api_controller.dart';
 import 'core/api/io_self_signed_http_overrides.dart';
@@ -62,21 +63,45 @@ Future<void> main() async {
   // 确保Flutter绑定已初始化
   WidgetsFlutterBinding.ensureInitialized();
   applyIoSelfSignedHttpOverridesIfNeeded();
-  await FullScreen.ensureInitialized();
+  // 起屏前的每一步都加上限：任一插件卡住都会让页面永远停在 Loading
+  await FullScreen.ensureInitialized()
+      .timeout(const Duration(seconds: 4), onTimeout: () {});
 
   // 手机端固定竖屏，禁止自动横屏（视频播放器内可手动横屏）
   if (DeviceUtils.isMobile && !DeviceUtils.isWeb) {
     await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   }
 
+  // SharedPreferences 在个别浏览器（大缓存/隐私模式）下会长时间不返回，
+  // 先探一次；超时就跳过持久化初始化，用默认配置先把界面起来
+  var prefsReady = true;
+  try {
+    await SharedPreferences.getInstance()
+        .timeout(const Duration(seconds: 6));
+  } catch (_) {
+    prefsReady = false;
+    debugPrint('[boot] SharedPreferences 初始化超时，改用默认配置起屏');
+  }
+
   // 初始化缓存管理器
-  await CacheManager().init();
+  await CacheManager().init()
+      .timeout(const Duration(seconds: 8), onTimeout: () {});
 
   // 初始化主题管理器
-  await ThemeManager().init();
+  if (prefsReady) {
+    await ThemeManager().init()
+        .timeout(const Duration(seconds: 6), onTimeout: () {});
+  }
 
   // 初始化 GetX 依赖注入
-  await Get.putAsync(() => LanguageService().init());
+  if (prefsReady) {
+    await Get.putAsync(() => LanguageService().init()).timeout(
+      const Duration(seconds: 8),
+      onTimeout: () => Get.put(LanguageService()),
+    );
+  } else {
+    Get.put(LanguageService());
+  }
 
   if (DeviceUtils.isAndroid) {
     unawaited(TransferWorkNotificationHub.instance.ensureInitialized());

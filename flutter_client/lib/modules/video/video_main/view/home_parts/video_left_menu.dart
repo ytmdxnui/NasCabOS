@@ -2,6 +2,9 @@ import 'package:NasCabOS/core/user/current_user_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../../../../base/components/side_menu_two_level.dart';
+import '../../../../../core/routes/app_routes.dart';
+import '../../../../../utils/toast_util.dart';
+import '../../../feed/controller/video_feed_controller.dart';
 import '../../controller/video_main_controller.dart';
 
 class VideoLeftMenu extends StatelessWidget {
@@ -16,6 +19,23 @@ class VideoLeftMenu extends StatelessWidget {
     this.onToggleCollapse,
   });
 
+  /// 随机刷：拉首屏后直接进播放器，末尾由 loadMore 续拉
+  Future<void> _openFeed() async {
+    final ctrl = Get.isRegistered<VideoFeedController>()
+        ? Get.find<VideoFeedController>()
+        : Get.put(VideoFeedController());
+    final items = await ctrl.preparePlaylist();
+    if (items.isEmpty) {
+      ToastUtil.show('video_feed_empty'.tr);
+      return;
+    }
+    await AppRoutes.toVideoPlayer(
+      playlist: items,
+      initialIndex: 0,
+      loadMore: ctrl.loadMore,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -26,6 +46,11 @@ class VideoLeftMenu extends StatelessWidget {
         icon: Icons.movie_outlined,
         expanded: controller.isLibraryExpanded,
         items: [
+          TwoLevelSideMenuItem(
+            title: 'video_feed_title'.tr,
+            key: 'library.feed',
+            icon: Icons.play_circle_fill_rounded,
+          ),
           TwoLevelSideMenuItem(
             title: 'video_menu_library_home'.tr,
             key: 'library.home',
@@ -96,12 +121,24 @@ class VideoLeftMenu extends StatelessWidget {
               key: 'settings.other',
               icon: Icons.tune_outlined,
             ),
+            TwoLevelSideMenuItem(
+              title: 'video_dislike_manage_title'.tr,
+              key: 'settings.dislike',
+              icon: Icons.thumb_down_alt_outlined,
+            ),
           ],
         ),
     ];
     return TwoLevelSideMenu(
       currentKey: controller.currentPageKey,
-      onSelect: controller.selectPage,
+      onSelect: (key) {
+        // 随机刷不是页面而是播放器会话，点它直接开播，不切换左栏选中态
+        if (key == 'library.feed') {
+          _openFeed();
+          return;
+        }
+        controller.selectPage(key);
+      },
       groups: groups,
       collapsed: collapsed,
       onToggleCollapse: onToggleCollapse,

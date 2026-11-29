@@ -249,7 +249,19 @@
       "SUBTITLE_CONFIG_SAVED": "Subtitle settings saved",
       "TRANSCODE_TEMP_DIR_NOT_EXIST": "Директория временных файлов транскодирования не существует",
       "TRANSCODE_TEMP_DIR_NOT_DIR": "Путь временных файлов транскодирования не является директорией",
-      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "Директория временных файлов транскодирования недоступна для записи"
+      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "Директория временных файлов транскодирования недоступна для записи",
+      "FEED_FETCH_SUCCESS": "Лента успешно получена",
+      "FEED_FETCH_FAILED": "Не удалось получить ленту",
+      "FEED_NO_VALID_PATH": "Нет доступного пути к медиатеке",
+      "PLAYED_REPORT_FAILED": "Не удалось учесть количество воспроизведений",
+      "DISLIKE_ADD_SUCCESS": "Отмечено как «не нравится»",
+      "DISLIKE_ADD_FAILED": "Не удалось отметить как «не нравится»",
+      "DISLIKE_REMOVE_SUCCESS": "Отметка «не нравится» снята",
+      "DISLIKE_REMOVE_FAILED": "Не удалось снять отметку «не нравится»",
+      "DISLIKE_STATS_FAILED": "Не удалось получить статистику «не нравится»",
+      "DISLIKE_BATCH_DELETE_SUCCESS": "Групповое удаление выполнено",
+      "DISLIKE_BATCH_DELETE_FAILED": "Не удалось выполнить групповое удаление",
+      "DISLIKE_INDEX_NOT_FOUND": "Индекс видео не найден"
     },
     "book": {
       "BOOK_SOURCE_LIST_SUCCESS": "Список источников книг успешно получен",
@@ -352,7 +364,8 @@
       "ERROR": "Произошла ошибка",
       "NOT_FOUND": "Не найдено",
       "UNAUTHORIZED": "Не авторизован",
-      "FORBIDDEN": "Запрещено"
+      "FORBIDDEN": "Запрещено",
+      "PARAM_ERROR": "Неверные параметры"
     },
     "mediaTool": {
       "INVALID_PARAMS": "Недопустимые параметры",

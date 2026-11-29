@@ -249,7 +249,19 @@
       "SUBTITLE_CONFIG_SAVED": "Subtitle settings saved",
       "TRANSCODE_TEMP_DIR_NOT_EXIST": "Diretório temporário de transcodificação não existe",
       "TRANSCODE_TEMP_DIR_NOT_DIR": "Caminho temporário de transcodificação não é um diretório",
-      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "Diretório temporário de transcodificação não é gravável"
+      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "Diretório temporário de transcodificação não é gravável",
+      "FEED_FETCH_SUCCESS": "Feed obtido com sucesso",
+      "FEED_FETCH_FAILED": "Falha ao obter o feed",
+      "FEED_NO_VALID_PATH": "Nenhum caminho de biblioteca de vídeo reproduzível",
+      "PLAYED_REPORT_FAILED": "Falha ao registrar a contagem de reproduções",
+      "DISLIKE_ADD_SUCCESS": "Marcado como não gostei",
+      "DISLIKE_ADD_FAILED": "Falha ao marcar como não gostei",
+      "DISLIKE_REMOVE_SUCCESS": "Marcação de não gostei removida",
+      "DISLIKE_REMOVE_FAILED": "Falha ao remover a marcação de não gostei",
+      "DISLIKE_STATS_FAILED": "Falha ao obter as estatísticas de não gostei",
+      "DISLIKE_BATCH_DELETE_SUCCESS": "Exclusão em lote bem-sucedida",
+      "DISLIKE_BATCH_DELETE_FAILED": "Falha na exclusão em lote",
+      "DISLIKE_INDEX_NOT_FOUND": "Índice de vídeo não encontrado"
     },
     "book": {
       "BOOK_SOURCE_LIST_SUCCESS": "Fontes de livros obtidas com sucesso",
@@ -352,7 +364,8 @@
       "ERROR": "Ocorreu um erro",
       "NOT_FOUND": "Não encontrado",
       "UNAUTHORIZED": "Não autorizado",
-      "FORBIDDEN": "Proibido"
+      "FORBIDDEN": "Proibido",
+      "PARAM_ERROR": "Parâmetros inválidos"
     },
     "mediaTool": {
       "INVALID_PARAMS": "Parâmetros inválidos",

@@ -270,6 +270,14 @@ class DbUtil {
         connection: this.getConnectVideoDb(),
       },
       {
+        fileName: 'tableVideoDislike', //影音不喜爱表
+        connection: this.getConnectVideoDb(),
+      },
+      {
+        fileName: 'tableVideoPlayStat', //影音播放次数统计表
+        connection: this.getConnectVideoDb(),
+      },
+      {
         fileName: 'tableVideoCollection', //影音合集表
         connection: this.getConnectVideoDb(),
       },

@@ -13,6 +13,7 @@ import '../../list/view/video_list_page.dart';
 import '../../history/view/video_history_page.dart';
 import '../../collection/view/video_collection_list_view.dart';
 import '../../other_setting/view/video_other_settings_view.dart';
+import '../../dislike/view/video_dislike_manage_view.dart';
 import '../../../folder_view/folder_view_module_type.dart';
 import '../../../folder_view/view/pc_folder_view_page.dart';
 
@@ -158,6 +159,9 @@ class VideoMainView extends StatelessWidget {
             }
             if (key == 'settings.other') {
               return const VideoOtherSettingsView();
+            }
+            if (key == 'settings.dislike') {
+              return const VideoDislikeManageView();
             }
             return Center(child: Text('not_implemented_yet'.tr));
           }),

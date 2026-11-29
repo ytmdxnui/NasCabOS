@@ -230,6 +230,8 @@ class VideoDetailController extends GetxController {
           return <String, dynamic>{
             'path': path,
             'internalPath': internalPath,
+            // 蓝光/DVD 目录播放时，播放器仍需 indexId 才能显示喜爱/不喜爱
+            if (indexId > 0) 'indexId': indexId,
             'name': (item['title']?.toString() ?? '').trim().isNotEmpty
                 ? item['title']?.toString() ?? ''
                 : item['display_name']?.toString() ?? '',

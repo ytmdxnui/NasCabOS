@@ -92,7 +92,40 @@
         }
       }, 100);
       setTimeout(function() { clearInterval(fallback); fallback = null; }, 60000);
-      setTimeout(hideLoading, 60000);
+      // 20 秒还没起屏：多半是 Service Worker 缓存了旧版本，给一个自己能点的出口，
+      // 避免「无限转圈、重启服务也没用」
+      setTimeout(function() {
+        if (done || !loading) return;
+        clearInterval(fallback);
+        fallback = null;
+        var text = loading.querySelector('.text');
+        if (text) {
+          text.textContent = '页面加载超时，可能是浏览器缓存了旧版本，点下方按钮强制刷新';
+        }
+        var btn = document.createElement('button');
+        btn.textContent = '强制刷新（清除缓存）';
+        btn.style.cssText =
+          'margin-top:16px;padding:10px 18px;border-radius:8px;border:0;' +
+          'background:#4fc3f7;color:#07202e;font-size:14px;font-weight:600;cursor:pointer;';
+        btn.onclick = async function() {
+          try {
+            if ('serviceWorker' in navigator) {
+              var regs = await navigator.serviceWorker.getRegistrations();
+              for (var i = 0; i < regs.length; i++) {
+                await regs[i].unregister();
+              }
+            }
+            if (window.caches) {
+              var keys = await caches.keys();
+              for (var j = 0; j < keys.length; j++) {
+                await caches.delete(keys[j]);
+              }
+            }
+          } catch (_) {}
+          location.replace(location.pathname + '?r=' + Date.now());
+        };
+        loading.appendChild(btn);
+      }, 20000);
     })();
   </script>
   <script src="./assets/vendor/hls/hls.min.js" type="application/javascript"></script>

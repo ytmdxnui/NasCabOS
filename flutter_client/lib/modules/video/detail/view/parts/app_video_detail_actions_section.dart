@@ -57,6 +57,11 @@ class _AppVideoDetailActionsSectionState
     return _isFavorite ?? fromCtrl;
   }
 
+  bool get _effectiveDisliked {
+    final raw = widget.ctrl.item?['is_disliked'];
+    return raw == true || raw == 1 || raw == '1';
+  }
+
   @override
   void didUpdateWidget(covariant AppVideoDetailActionsSection oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -584,6 +589,9 @@ class _AppVideoDetailActionsSectionState
                                 (m['nfo_name']?.toString() ?? '').trim().isNotEmpty
                                 ? m['nfo_name']?.toString() ?? ''
                                 : m['filename']?.toString() ?? '',
+                            if (ctrl.indexId > 0) 'indexId': ctrl.indexId,
+                            'isFavorite': _effectiveFavorite,
+                            'isDisliked': _effectiveDisliked,
                           },
                         ],
                         initialIndex: 0,

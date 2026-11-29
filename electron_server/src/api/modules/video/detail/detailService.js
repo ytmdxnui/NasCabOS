@@ -709,6 +709,7 @@ class VideoDetailService {
           {
             path: String(item.full_path),
             name: (item.nfo_name ? String(item.nfo_name).trim() : '') || (item.filename ? String(item.filename) : ''),
+            indexId: id,
           },
         ],
         initialIndex: 0,
@@ -721,6 +722,7 @@ class VideoDetailService {
           {
             path: String(item.play_file_path),
             name: (item.nfo_name ? String(item.nfo_name).trim() : '') || (item.filename ? String(item.filename) : ''),
+            indexId: id,
           },
         ],
         initialIndex: 0,
@@ -803,7 +805,8 @@ class VideoDetailService {
         const p = normalized && normalized.full_path ? String(normalized.full_path) : '';
         if (!p) return null;
         const name = (normalized.nfo_name ? String(normalized.nfo_name).trim() : '') || (normalized.filename ? String(normalized.filename) : '');
-        return { path: p, name };
+        const episodeIndexId = Number(normalized && normalized.id) || 0;
+        return { path: p, name, indexId: episodeIndexId };
       })
       .filter(Boolean);
 

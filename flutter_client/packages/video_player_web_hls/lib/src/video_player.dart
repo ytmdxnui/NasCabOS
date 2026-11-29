@@ -481,9 +481,17 @@ class VideoPlayer {
     }
   }
 
+  /// Sets the video element's object-fit (contain / cover / fill).
+  ///
+  /// 用于画面适配模式：normal=contain（等比留黑边）、stretch=cover（等比放大
+  /// 铺满裁边）、fill=fill（不保比例铺满）。object-fit 不在 sizing CSS 的
+  /// !important 范围内，内联样式可以直接生效。
+  void setObjectFit(String fit) {
+    _videoElement.style.objectFit = fit;
+  }
+
   /// Sets options
-  Future<void> setOptions(VideoPlayerWebOptions options) async {
-    // In case this method is called multiple times, reset options.
+  Future<void> setOptions(VideoPlayerWebOptions options) async {    // In case this method is called multiple times, reset options.
     _resetOptions();
 
     if (options.controls.enabled) {

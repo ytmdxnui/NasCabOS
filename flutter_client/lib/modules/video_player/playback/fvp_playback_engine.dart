@@ -112,6 +112,12 @@ class FvpPlaybackEngine extends PlaybackEngine {
       playbackSpeed: v.playbackSpeed,
       isLooping: v.isLooping,
       aspectRatio: safeAr,
+      // FVP 内核不参与「Media3 静默黑屏 → 自动切 FVP」的检测：
+      // 给安全兜底值，避免黑屏检测在 FVP 上误判后反复切换内核。
+      hasVideoTrack: true,
+      videoWidth: v.isInitialized ? 1 : 0,
+      videoHeight: v.isInitialized ? 1 : 0,
+      renderedFirstFrame: v.isInitialized,
     );
   }
 }

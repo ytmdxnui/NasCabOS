@@ -48,7 +48,9 @@ class _DownloadCenterDownloadedFilesTabState
 
       final dirCaption = Platform.isIOS
           ? 'download_center_completed_dir_ios'.tr
-          : Platform.isAndroid
+          // Android 未设置自定义目录时，文件最终会写入公共 Download/NasCabDownload，沿用该提示；
+          // 设置了自定义目录则展示实际目录。
+          : Platform.isAndroid && !controller.usingCustomDownloadDir.value
           ? '${'download_to'.tr} Download/NasCabDownload'
           : '${'download_to'.tr} $dir';
 

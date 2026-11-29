@@ -7,6 +7,7 @@ import 'package:NasCabOS/modules/video/base/beans/video_item_bean.dart';
 import 'package:NasCabOS/modules/video/base/video_utils/video_item_utils.dart';
 import 'package:NasCabOS/modules/video/base/video_utils/video_utils.dart';
 import 'package:NasCabOS/modules/video/base/views/app_video_item_poster.dart';
+import 'package:NasCabOS/modules/video/feed/view/video_feed_entry_card.dart';
 import 'package:NasCabOS/modules/video/list/controller/video_list_controller.dart';
 import 'package:NasCabOS/modules/video/list/view/app_video_list_page.dart';
 import 'package:flutter/material.dart';
@@ -79,6 +80,7 @@ class _AppVideoHomePageState extends State<AppVideoHomePage> {
               controller: _scrollController,
               padding: EdgeInsets.only(bottom: padBottom + 70),
               children: [
+                const VideoFeedEntryCard(),
                 if (ctrl.recommend.isNotEmpty)
                   _AppVideoRecommendSwiper(items: ctrl.recommend.toList())
                 else if (!noData)

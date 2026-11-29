@@ -249,7 +249,19 @@
       "SUBTITLE_CONFIG_SAVED": "Subtitle settings saved",
       "TRANSCODE_TEMP_DIR_NOT_EXIST": "トランスコード一時ディレクトリが存在しません",
       "TRANSCODE_TEMP_DIR_NOT_DIR": "トランスコード一時パスはディレクトリではありません",
-      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "トランスコード一時ディレクトリに書き込めません"
+      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "トランスコード一時ディレクトリに書き込めません",
+      "FEED_FETCH_SUCCESS": "フィードの取得に成功しました",
+      "FEED_FETCH_FAILED": "フィードの取得に失敗しました",
+      "FEED_NO_VALID_PATH": "配信可能なライブラリパスがありません",
+      "PLAYED_REPORT_FAILED": "再生回数の記録に失敗しました",
+      "DISLIKE_ADD_SUCCESS": "低評価に設定しました",
+      "DISLIKE_ADD_FAILED": "低評価に設定できませんでした",
+      "DISLIKE_REMOVE_SUCCESS": "低評価を解除しました",
+      "DISLIKE_REMOVE_FAILED": "低評価を解除できませんでした",
+      "DISLIKE_STATS_FAILED": "低評価の統計取得に失敗しました",
+      "DISLIKE_BATCH_DELETE_SUCCESS": "一括削除に成功しました",
+      "DISLIKE_BATCH_DELETE_FAILED": "一括削除に失敗しました",
+      "DISLIKE_INDEX_NOT_FOUND": "動画インデックスが存在しません"
     },
     "book": {
       "BOOK_SOURCE_LIST_SUCCESS": "図書ソースディレクトリの取得に成功しました",
@@ -352,7 +364,8 @@
       "ERROR": "エラーが発生しました",
       "NOT_FOUND": "見つかりません",
       "UNAUTHORIZED": "未認証",
-      "FORBIDDEN": "アクセス禁止"
+      "FORBIDDEN": "アクセス禁止",
+      "PARAM_ERROR": "パラメータが無効です"
     },
     "mediaTool": {
       "INVALID_PARAMS": "パラメータが正しくありません",

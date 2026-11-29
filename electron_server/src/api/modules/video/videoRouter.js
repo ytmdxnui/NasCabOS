@@ -6,6 +6,8 @@ const videoHomeController = require('./home/videoHomeController');
 const videoDetailController = require('./detail/detailController');
 const videoListController = require('./list/videoListController');
 const videoFavoriteController = require('./favorite/videoFavoriteController');
+const videoFeedController = require('./feed/videoFeedController');
+const videoDislikeController = require('./dislike/videoDislikeController');
 const videoCollectionController = require('./collection/videoCollectionController');
 const videoSmartAlbumController = require('./smartAlbum/videoSmartAlbumController');
 const videoAlbumController = require('./album/videoAlbumController');
@@ -51,6 +53,18 @@ router.post('/history/clear', authenticateJWT, videoListController.clearHistory)
 
 router.post('/favorite/add', authenticateJWT, videoFavoriteController.add);
 router.post('/favorite/remove', authenticateJWT, videoFavoriteController.remove);
+
+// 短视频式随机推送：优先播放次数低者，排除「不喜爱」
+router.post('/feed', authenticateJWT, videoFeedController.getFeed);
+router.post('/feed/played', authenticateJWT, videoFeedController.reportPlayed);
+
+// 「不喜爱」标记（与「喜爱」互斥）与管理员统计/批量删除
+router.post('/dislike/add', authenticateJWT, videoDislikeController.add);
+router.post('/dislike/remove', authenticateJWT, videoDislikeController.remove);
+router.post('/dislike/block_directory', authenticateJWT, videoDislikeController.blockDirectory);
+router.post('/dislike/stats', authenticateJWT, requireAdmin, videoDislikeController.stats);
+router.post('/dislike/batch_delete', authenticateJWT, requireAdmin, videoDislikeController.batchDelete);
+router.post('/dislike/clear_all', authenticateJWT, requireAdmin, videoDislikeController.clearAll);
 
 router.post('/collection/list', authenticateJWT, videoCollectionController.listCollections);
 router.post('/collection/get', authenticateJWT, videoCollectionController.getCollection);

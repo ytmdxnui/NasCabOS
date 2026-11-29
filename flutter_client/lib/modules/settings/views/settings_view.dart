@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:get/get.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -16,6 +17,7 @@ import '../../../utils/toast_util.dart';
 import '../../../utils/device_utils.dart';
 import '../../../utils/update_check_helper.dart';
 import '../../../utils/legal_document_opener.dart';
+import '../../../utils/download_dir_util.dart';
 import '../../home/service/appearance_api_service.dart';
 import '../../auth/service/server_storage_service.dart';
 
@@ -45,6 +47,7 @@ class _SettingsViewState extends State<SettingsView> {
   bool _restartingService = false;
   bool _loadingCacheSize = false;
   int? _cacheSizeBytes;
+  String _downloadDir = '';
   String? _appVersion;
   bool _hasUpdate = false;
   String? _updateOpenUrl;
@@ -61,6 +64,13 @@ class _SettingsViewState extends State<SettingsView> {
       _loadCacheSize();
     }
     _loadAppVersion();
+    _loadDownloadDir();
+  }
+
+  Future<void> _loadDownloadDir() async {
+    final dir = await DownloadDirUtil.displayDir();
+    if (!mounted) return;
+    setState(() => _downloadDir = dir);
   }
 
   Future<void> _loadAppVersion() async {
@@ -353,6 +363,20 @@ class _SettingsViewState extends State<SettingsView> {
                       title: 'auth_privacy_policy'.tr,
                     ),
                   ),
+                  // 移动端下载文件夹：设置后下载保存到该目录，解决部分机型
+                  // 默认文档目录不可写导致「点击下载没反应」
+                  if (!DeviceUtils.isWeb && isMobile) ...[
+                    const CustomDivider(),
+                    _buildSettingsItem(
+                      context,
+                      'settings_download_dir'.tr,
+                      _downloadDir.isNotEmpty
+                          ? '${'settings_download_dir_current'.tr}: $_downloadDir'
+                          : 'settings_download_dir_hint'.tr,
+                      Icons.download_outlined,
+                      () => _showDownloadDirDialog(context),
+                    ),
+                  ],
                   if (isAdmin && !DeviceUtils.isWeb) ...[
                     const CustomDivider(),
                     _buildSettingsItem(
@@ -727,6 +751,22 @@ class _SettingsViewState extends State<SettingsView> {
         ),
       ),
     );
+  }
+
+  Future<void> _showDownloadDirDialog(BuildContext context) async {
+    final picked = await FilePicker.platform.getDirectoryPath();
+    if (picked == null || picked.trim().isEmpty) return;
+
+    final ok = await DownloadDirUtil.ensureWritable(picked);
+    if (!ok) {
+      ToastUtil.show('permission_denied_select_again'.tr);
+      return;
+    }
+    await DownloadDirUtil.save(picked);
+    await _loadDownloadDir();
+    if (context.mounted) {
+      ToastUtil.show('operation_success'.tr);
+    }
   }
 
   void _clearCache(BuildContext context) {

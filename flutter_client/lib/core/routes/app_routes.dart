@@ -112,32 +112,42 @@ class AppRoutes {
     int initialIndex = 0,
     int ignoreFindSub = 1,
     Transition? transition,
+    Future<List<Map<String, dynamic>>> Function()? loadMore,
   }) async {
     if (playlist.isEmpty) return;
     if (_videoPlayerOpening) return;
     _videoPlayerOpening = true;
     try {
-    final routeArgs = <String, dynamic>{
-      'playlist': playlist,
-      'initialIndex': initialIndex,
-      'ignoreFindSub': ignoreFindSub,
-    };
-    final t = transition ?? Transition.noTransition;
-    if (DeviceUtils.isDesktop) {
+      final routeArgs = <String, dynamic>{
+        'playlist': playlist,
+        'initialIndex': initialIndex,
+        'ignoreFindSub': ignoreFindSub,
+        if (loadMore != null) 'loadMore': loadMore,
+      };
+      final t = transition ?? Transition.noTransition;
+      if (DeviceUtils.isDesktop) {
+        await Get.to(
+          () => PcVideoPlayerView(
+            playlist: playlist,
+            initialIndex: initialIndex,
+            loadMore: loadMore,
+          ),
+          transition: t,
+          duration: Duration.zero,
+          arguments: routeArgs,
+        );
+        return;
+      }
       await Get.to(
-        () => PcVideoPlayerView(playlist: playlist, initialIndex: initialIndex),
+        () => AppVideoPlayerPage(
+          playlist: playlist,
+          initialIndex: initialIndex,
+          loadMore: loadMore,
+        ),
         transition: t,
         duration: Duration.zero,
         arguments: routeArgs,
       );
-      return;
-    }
-    await Get.to(
-      () => AppVideoPlayerPage(playlist: playlist, initialIndex: initialIndex),
-      transition: t,
-      duration: Duration.zero,
-      arguments: routeArgs,
-    );
     } finally {
       _videoPlayerOpening = false;
     }

@@ -138,21 +138,25 @@ extension PlayerWindow on PlayerController {
   }
 
   Future<void> toggleOrientation() async {
+    // 桌面/网页端没有物理旋转：改为画面方向切换——
+    // 横屏=铺满播放器区域，竖屏=收进 9:16 居中竖框（见 PcVideoPlayerView）
+    if (!DeviceUtils.isMobile) {
+      isLandscape.value = !isLandscape.value;
+      return;
+    }
     final next = !isLandscape.value;
     isLandscape.value = next;
-    if (DeviceUtils.isMobile) {
-      if (next) {
-        await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-        await SystemChrome.setPreferredOrientations(const [
-          DeviceOrientation.landscapeLeft,
-          DeviceOrientation.landscapeRight,
-        ]);
-      } else {
-        await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-        await SystemChrome.setPreferredOrientations(const [
-          DeviceOrientation.portraitUp,
-        ]);
-      }
+    if (next) {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    } else {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.portraitUp,
+      ]);
     }
   }
 

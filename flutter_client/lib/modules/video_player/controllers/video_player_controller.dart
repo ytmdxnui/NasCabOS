@@ -16,14 +16,22 @@ import '../../../utils/toast_util.dart';
 import '../../../utils/device_utils.dart';
 import '../../../utils/user_agent_util.dart';
 import '../../music/play_service/controller/music_play_service_controller.dart';
+import '../../video/favorite/service/video_favorite_api_service.dart';
+import '../../video/dislike/service/video_dislike_api_service.dart';
+import '../../video/feed/service/video_feed_api_service.dart';
 import '../cache/video_range_memory_cache.dart';
 import '../playback/playback_engine.dart';
 import '../playback/playback_engine_factory.dart';
 import '../playback/playback_engine_type.dart';
+import '../playback/playback_value.dart';
 import 'platform/video_platform.dart';
 import '../subtitle/webvtt_parser.dart';
 
 part 'parts/controls.dart';
+part 'parts/feed.dart';
+part 'parts/mark.dart';
+part 'parts/scrub.dart';
+part 'parts/fit_mode.dart';
 part 'parts/lifecycle.dart';
 part 'parts/playback.dart';
 part 'parts/polling.dart';
@@ -72,11 +80,13 @@ class PlayerController extends GetxController with WindowListener {
 
   /// 是否应挂载 [PlaybackVideoSurface]。
   /// Media3 须先创建 PlatformView 才能完成 openUrl，不能等 [isInitialized] 为 true。
+  /// FVP 同理：一旦引擎存在就挂载，由 surface 内部监听 controller 状态决定显示
+  /// 画面还是转圈。否则初始化标记一旦卡住，画面组件根本不会创建，表现为
+  /// 「有声音、有时间、没画面、一直转圈」。
   bool get shouldMountVideoSurface {
     final engine = playbackEngine.value;
     if (engine == null) return false;
-    if (isInitialized.value) return true;
-    return engine.type == PlaybackEngineType.media3;
+    return true;
   }
 
   /// 是否正在播放
@@ -123,6 +133,74 @@ class PlayerController extends GetxController with WindowListener {
   final RxInt resumeTipCountdown = 0.obs;
   Timer? _resumeTipTimer;
 
+  // ===== 随机刷（短视频式推送） =====
+
+  /// 列表播到末尾时继续拉取更多视频；返回追加的条目。为空表示普通播放列表。
+  Future<List<Map<String, dynamic>>> Function()? onLoadMore;
+
+  /// 是否正在追加（避免连续上滑触发多次请求）
+  bool isLoadingMore = false;
+
+  /// 本播放会话已上报过播放次数的 indexId
+  final Set<int> _reportedPlayedIndexIds = <int>{};
+  bool _playReportInFlight = false;
+
+  /// 当前播放项累计实际播放时长（仅累加 isPlaying 的时段，暂停不计）
+  Duration _playReportWatched = Duration.zero;
+
+  /// 上一次播放态采样时间；暂停时置空，避免把暂停时长算进观看时长
+  DateTime? _playReportLastTickAt;
+
+  // ===== 喜爱 / 不喜爱（跟随当前播放项） =====
+
+  final RxBool currentIsFavorite = false.obs;
+  final RxBool currentIsDisliked = false.obs;
+  final RxBool currentMarkBusy = false.obs;
+
+  // ===== 手势交互状态 =====
+
+  /// 横向拖动进度预览（null 表示未在拖动）
+  final Rxn<Duration> scrubPreview = Rxn<Duration>();
+
+  /// 拖动起点进度
+  Duration scrubOrigin = Duration.zero;
+
+  /// 是否正在拖动调进度
+  bool get isScrubbing => scrubPreview.value != null;
+
+  /// 画面适配模式：normal=正常(等比留黑边) / stretch=拉伸(等比放大铺满裁边) / fill=平铺(不保比例铺满)。
+  /// 见 [PlayerFitMode]；拉伸/平铺仅对「视频方向 == 播放视口方向」生效。
+  final RxString videoFitMode = 'normal'.obs;
+
+  /// 最近一次已知的播放视口尺寸（用于 Media3 下发适配模式时判定方向匹配）。
+  Size? lastFitViewport;
+
+  /// 单点触发的播放/暂停状态提示（true=正在播放，false=已暂停）
+  final RxnBool playStateIndicator = RxnBool();
+
+  /// 提示是否可见：隐藏时保留最后一次状态，保证淡出动画有内容可绘制
+  final RxBool playStateIndicatorVisible = false.obs;
+
+  Timer? _playStateIndicatorTimer;
+
+  /// 拖动中是否已判定为横向 seek
+  bool scrubHorizontalLocked = false;
+
+  /// 拖动中是否已判定为纵向切片
+  bool scrubVerticalLocked = false;
+
+  /// 本次上下滑的累计位移（逻辑像素），用于松手判定
+  double scrubAccumDy = 0;
+
+  /// 横向拖动累计位移（逻辑像素）
+  double scrubAccumDxPx = 0;
+
+  /// 手势起手点（本地坐标）
+  Offset? scrubStartGlobalPosition;
+
+  /// 时长未知时的固定速率映射标记
+  bool scrubFixedRate = false;
+
   /// 隐藏控制栏的计时器
   Timer? _hideTimer;
 
@@ -130,6 +208,34 @@ class PlayerController extends GetxController with WindowListener {
   Timer? _autoSaveTimer;
 
   Timer? _transcodeSeekTimer;
+
+  /// 转码流拖动后校验 seek 是否真的生效（不生效则补发，仍不生效退回重建）
+  Timer? _transcodeSeekVerifyTimer;
+
+  /// 随机刷里连续「无法播放」被跳过的条数；真正播起来后清零，用于兜底防止死循环
+  int _feedSkipCount = 0;
+
+  /// 本条是否为随机刷长视频的随机起播：
+  /// 为 true 时不套用上次观看进度、也不显示「已为您继续播放」提示。
+  bool _isFeedRandomStart = false;
+
+  /// 随机刷长视频起播取点用（避免同一会话内重复取到同一时间点）
+  final Random _feedRandom = Random();
+
+  /// 片尾自动切下一条的防重入标记
+  bool _handlingCompletion = false;
+
+  /// 每次真正切换播放项（上一条/下一条/指定位置/新播放列表）自增。
+  /// 片尾自动推进的延时回调携带发起时的代次；若期间用户已手动划走，
+  /// 代次变化即放弃本次自动推进，避免一次划动连跳多条。
+  int _switchGeneration = 0;
+
+  /// 正在切换视频：手势上滑/点下一条后同步置位，新源挂上监听后清除。
+  /// 过渡期间旧内核仍可能上报上一条的「片尾」事件，一律忽略。
+  bool _isSwitchingVideo = false;
+
+  /// 切源超时兜底：极端情况下初始化失败/被取消时，避免封锁位永久卡住导致片尾不再推进
+  Timer? _switchGuardTimer;
   Timer? _positionPollTimer;
   bool _isPollingPosition = false;
   bool _restoreMaximizedAfterExitFullscreen = false;
@@ -229,7 +335,16 @@ class PlayerController extends GetxController with WindowListener {
   int _reloadRetryCount = 0; // 当前重试次数
   bool _isRecoveringFromError = false; // 是否正在从错误中恢复
   bool _isPlaybackErrorDialogOpen = false; // 是否正在显示播放出错对话框
-  bool _autoSwitchedToTranscode = false; // 原画失败后是否已自动切转码（对齐 TV 端）
+  bool _autoSwitchedToFvp = false; // 原画失败后是否已临时切到 FVP 内核
+
+  /// 静默黑屏检测：起播后有视频轨但迟迟未渲染首帧的起始时刻。
+  /// Media3 黑屏（视频轨解不出但音频正常）不会触发 onPlayerError，只能靠超时判定。
+  DateTime? _blackScreenSince;
+  bool _blackScreenRecoveryStarted = false; // 本次黑屏是否已发起切核/跳过，避免重复
+
+  /// 临时切到 FVP 之前的内核类型（通常 Media3）。
+  /// 切到下一条视频时据此恢复，保证「原画播不了才用 FVP，新视频回到 Media3」。
+  PlaybackEngineType? _engineTypeBeforeFvp;
   late final _PlayerFullScreenRelay _fullScreenRelay = _PlayerFullScreenRelay(
     onChanged: _onFullScreenChanged,
   );
@@ -262,30 +377,42 @@ class PlayerController extends GetxController with WindowListener {
     required List<Map<String, dynamic>> items,
     int initialIndex = 0,
     int? maxRetryCount,
+    Future<List<Map<String, dynamic>>> Function()? loadMore,
   }) async {
     if (isClosed) return;
     final list = items.toList(growable: false);
     playlist
       ..clear()
       ..addAll(list);
+    onLoadMore = loadMore;
+    isLoadingMore = false;
+    _reportedPlayedIndexIds.clear();
+    _playReportInFlight = false;
     if (maxRetryCount != null && maxRetryCount >= 0) {
       maxReloadRetries = maxRetryCount;
     }
     final idx = list.isEmpty
         ? 0
         : initialIndex.clamp(0, max(0, list.length - 1)).toInt();
+    // 新播放列表也是一次切换：递增代次并封锁片尾判定，等新源就绪再放开。
+    _beginVideoSwitch();
     currentIndex.value = idx;
+    syncCurrentMarkState();
+    _resetPlayReportState();
     _reloadRetryCount = 0;
     _isRecoveringFromError = false;
     _isPlaybackErrorDialogOpen = false;
-    _autoSwitchedToTranscode = false;
+    _autoSwitchedToFvp = false;
     _isClosingPlayer = false;
     final initKey = _pendingInitKey;
     if (initKey != null && initKey.isNotEmpty) {
       cancelVideoControllerInit(initKey);
       _pendingInitKey = null;
     }
-    if (playlist.isEmpty) return;
+    if (playlist.isEmpty) {
+      _finishVideoSwitch();
+      return;
+    }
     await loadPlaybackEnginePreference();
     await _initializePlayer(keepPosition: false);
   }

@@ -4,69 +4,7 @@ const VideoSourceService = require('../source/videoSourceService');
 const userUtil = require('../../../../utils/userUtil');
 const { intersectPaths, parsePathListText } = require('../../photo/timeline/photoPathQueryUtil');
 const smartAlbumFilterUtil = require('../smartAlbum/videoSmartAlbumFilterUtil');
-
-function _applyVideoIndexPathPrefixFilter(query, paths) {
-  const list = Array.isArray(paths) ? paths.map(p => String(p || '').trim()).filter(Boolean) : [];
-  if (list.length === 0) {
-    query.whereRaw('1 = 0');
-    return;
-  }
-
-  const sep = path.sep;
-  const folderExactPairs = [];
-  for (const raw of list) {
-    const p = raw.endsWith(sep) ? raw.slice(0, -1) : raw;
-    if (!p) continue;
-    if (path.extname(p)) continue;
-    const parent = path.dirname(p);
-    const name = path.basename(p);
-    if (!parent || !name) continue;
-    folderExactPairs.push({ parent, name });
-  }
-
-  query.where(builder => {
-    for (const p of list) {
-      const prefix = p.endsWith(sep) ? p : `${p}${sep}`;
-      builder.orWhere(function () {
-        this.where('v.path', p).orWhere('v.path', 'like', `${prefix}%`);
-      });
-    }
-    for (const pair of folderExactPairs) {
-      builder.orWhere(function () {
-        this.where('v.is_file', 0).andWhere('v.path', pair.parent).andWhere('v.filename', pair.name);
-      });
-    }
-  });
-}
-
-function _resolveArtworkAbsolute({ baseDir, maybeRelative }) {
-  const p = maybeRelative === undefined || maybeRelative === null ? '' : String(maybeRelative).trim();
-  if (!p) return '';
-  if (path.isAbsolute(p)) return p;
-  const base = baseDir === undefined || baseDir === null ? '' : String(baseDir).trim();
-  if (!base) return '';
-  return path.resolve(base, p);
-}
-
-function _normalizeListRow(row) {
-  if (!row || typeof row !== 'object') return row;
-  const baseDir = row.path === undefined || row.path === null ? '' : String(row.path).trim();
-  const poster = _resolveArtworkAbsolute({ baseDir, maybeRelative: row.poster_path });
-  const fanart = _resolveArtworkAbsolute({ baseDir, maybeRelative: row.fanart_path });
-  const logo = _resolveArtworkAbsolute({ baseDir, maybeRelative: row.logo_path });
-  const fullPath = baseDir && row.filename ? path.join(baseDir, String(row.filename)) : '';
-  const playRelPath = row.play_rel_path === undefined || row.play_rel_path === null ? '' : String(row.play_rel_path).trim();
-  const playFilePath = row && (row.media_type === 'bdmv' || row.media_type === 'video_ts') && fullPath && playRelPath ? path.resolve(fullPath, playRelPath) : '';
-  return {
-    ...row,
-    poster_path: poster,
-    fanart_path: fanart,
-    logo_path: logo,
-    full_path: fullPath,
-    play_file_path: playFilePath,
-    first_file_path: row && (row.media_type === 'bdmv' || row.media_type === 'video_ts') && playFilePath ? playFilePath : row.first_file_path,
-  };
-}
+const { applyVideoIndexPathPrefixFilter: _applyVideoIndexPathPrefixFilter, normalizeListRow: _normalizeListRow } = require('../common/videoIndexQueryUtil');
 
 async function _getFirstEpisodeRowUnderFolder({ knex, rootFolder }) {
   const resolved = rootFolder ? path.resolve(String(rootFolder)) : '';
@@ -351,10 +289,11 @@ class VideoListService {
       .trim()
       .toLowerCase();
     const isFavoriteList = listType === 'favorite';
+    const isDislikeList = listType === 'dislike';
 
     const hasSortByParam = rawSortBy !== undefined && rawSortBy !== null && String(rawSortBy).trim() !== '';
     const hasSortOrderParam = rawSortOrder !== undefined && rawSortOrder !== null && String(rawSortOrder).trim() !== '';
-    if (isFavoriteList) {
+    if (isFavoriteList || isDislikeList) {
       if (!hasSortByParam) sortBy = 'favorite_time';
       if (!hasSortOrderParam) sortOrder = 'desc';
     }
@@ -405,12 +344,16 @@ class VideoListService {
     }));
 
     const knex = this.knexVideo;
-    const includeSeason = isFavoriteList || (Number.isFinite(albumId) && albumId > 0);
+    const includeSeason = isFavoriteList || isDislikeList || (Number.isFinite(albumId) && albumId > 0);
     const baseQuery = knex('video_index as v')
       .whereIn('v.media_type', includeSeason ? ['movie', 'tv', 'season', 'bdmv', 'video_ts'] : ['movie', 'tv', 'bdmv', 'video_ts'])
       .modify(qb => {
         if (isFavoriteList) {
           qb.join('video_favorite as fav', function () {
+            this.on('fav.index_id', '=', 'v.id').andOn('fav.uid', '=', knex.raw('?', [uid]));
+          });
+        } else if (isDislikeList) {
+          qb.join('video_dislike as fav', function () {
             this.on('fav.index_id', '=', 'v.id').andOn('fav.uid', '=', knex.raw('?', [uid]));
           });
         }
@@ -528,7 +471,7 @@ class VideoListService {
         'v.create_time'
       );
 
-    if (sortBy === 'favorite_time' && isFavoriteList) {
+    if (sortBy === 'favorite_time' && (isFavoriteList || isDislikeList)) {
       query.orderBy('fav.create_time', sortOrder);
       query.orderBy('fav.id', 'desc');
     } else if (sortBy === 'view_time') {
@@ -551,11 +494,24 @@ class VideoListService {
     const items = (rows || []).map(r => _normalizeListRow(r));
     if (isFavoriteList) {
       for (const item of items) {
-        if (item && typeof item === 'object') item.is_favorite = true;
+        if (item && typeof item === 'object') {
+          item.is_favorite = true;
+          item.is_disliked = false;
+        }
+      }
+    } else if (isDislikeList) {
+      for (const item of items) {
+        if (item && typeof item === 'object') {
+          item.is_favorite = false;
+          item.is_disliked = true;
+        }
       }
     } else if (uid && items.length > 0) {
       for (const item of items) {
-        if (item && typeof item === 'object') item.is_favorite = false;
+        if (item && typeof item === 'object') {
+          item.is_favorite = false;
+          item.is_disliked = false;
+        }
       }
       const ids = items.map(r => Number(r && r.id) || 0).filter(v => v > 0);
       if (ids.length > 0) {
@@ -565,9 +521,18 @@ class VideoListService {
           .select('index_id')
           .catch(() => []);
         const favSet = new Set((favRows || []).map(r => Number(r && r.index_id) || 0).filter(v => v > 0));
+        const dislikeRows = await knex('video_dislike')
+          .where({ uid })
+          .whereIn('index_id', ids)
+          .select('index_id')
+          .catch(() => []);
+        const dislikeSet = new Set((dislikeRows || []).map(r => Number(r && r.index_id) || 0).filter(v => v > 0));
         for (const item of items) {
           const id = Number(item && item.id) || 0;
-          if (item && typeof item === 'object') item.is_favorite = favSet.has(id);
+          if (item && typeof item === 'object') {
+            item.is_favorite = favSet.has(id);
+            item.is_disliked = dislikeSet.has(id);
+          }
         }
       }
     }

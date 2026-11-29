@@ -174,8 +174,13 @@ mixin DownloadActionMixin on DownloadWorkerMixin, DownloadWebMixin {
   /// 采用“删除旧任务 + 添加新任务”的策略，确保状态彻底重置
   void retryTask(TransferTask task) async {
     final remotePath = task.remotePath;
-    final localPath = task.localPath;
-    final saveDir = p.dirname(localPath);
+    var saveDir = p.dirname(task.localPath);
+    // 移动端：重试时按「设置」里最新的下载目录解析，避免沿用改动前的旧目录
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      try {
+        saveDir = await DownloadDirUtil.resolveMobileDir();
+      } catch (_) {}
+    }
     // 移除任务但不删除文件，以便利用断点续传
     await removeTask(task, deleteFile: false);
     // 延迟一小段时间确保文件锁释放

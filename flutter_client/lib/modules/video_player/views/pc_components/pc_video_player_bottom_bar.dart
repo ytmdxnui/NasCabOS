@@ -332,6 +332,21 @@ class PcVideoPlayerBottomBar extends GetView<PlayerController> {
                                 //   onPressed: () {},
                                 // ),
                                 PcVideoVolumeControl(controller: controller),
+                                // 画面适配模式：正常 → 拉伸 → 平铺 循环切换
+                                IconButton(
+                                  tooltip: 'player_fit_stretch'.tr,
+                                  icon: Obx(
+                                    () => Icon(
+                                      _fitModeIcon(
+                                        controller.videoFitMode.value,
+                                      ),
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  onPressed: () => controller.cycleVideoFitMode(
+                                    viewport: MediaQuery.sizeOf(context),
+                                  ),
+                                ),
                                 IconButton(
                                   icon: Obx(
                                     () => Icon(
@@ -358,6 +373,17 @@ class PcVideoPlayerBottomBar extends GetView<PlayerController> {
         ),
       ),
     );
+  }
+
+  IconData _fitModeIcon(String mode) {
+    switch (mode) {
+      case 'stretch':
+        return Icons.crop;
+      case 'fill':
+        return Icons.open_in_full;
+      default:
+        return Icons.aspect_ratio;
+    }
   }
 
   String _formatDuration(Duration duration) {

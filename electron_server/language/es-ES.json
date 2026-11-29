@@ -249,7 +249,19 @@
       "SUBTITLE_CONFIG_SAVED": "Subtitle settings saved",
       "TRANSCODE_TEMP_DIR_NOT_EXIST": "El directorio temporal de transcodificación no existe",
       "TRANSCODE_TEMP_DIR_NOT_DIR": "La ruta temporal de transcodificación no es un directorio",
-      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "El directorio temporal de transcodificación no es escribible"
+      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "El directorio temporal de transcodificación no es escribible",
+      "FEED_FETCH_SUCCESS": "Feed obtenido correctamente",
+      "FEED_FETCH_FAILED": "Error al obtener el feed",
+      "FEED_NO_VALID_PATH": "No hay ninguna ruta de biblioteca de vídeo reproducible",
+      "PLAYED_REPORT_FAILED": "Error al registrar el número de reproducciones",
+      "DISLIKE_ADD_SUCCESS": "Marcado como no me gusta",
+      "DISLIKE_ADD_FAILED": "Error al marcar como no me gusta",
+      "DISLIKE_REMOVE_SUCCESS": "Marca de no me gusta eliminada",
+      "DISLIKE_REMOVE_FAILED": "Error al eliminar la marca de no me gusta",
+      "DISLIKE_STATS_FAILED": "Error al obtener las estadísticas de no me gusta",
+      "DISLIKE_BATCH_DELETE_SUCCESS": "Eliminación masiva correcta",
+      "DISLIKE_BATCH_DELETE_FAILED": "Error en la eliminación masiva",
+      "DISLIKE_INDEX_NOT_FOUND": "El índice de vídeo no existe"
     },
     "book": {
       "BOOK_SOURCE_LIST_SUCCESS": "Directorios de origen de libros obtenidos correctamente",
@@ -352,7 +364,8 @@
       "ERROR": "Se ha producido un error",
       "NOT_FOUND": "No encontrado",
       "UNAUTHORIZED": "No autorizado",
-      "FORBIDDEN": "Acceso denegado"
+      "FORBIDDEN": "Acceso denegado",
+      "PARAM_ERROR": "Parámetros no válidos"
     },
     "mediaTool": {
       "INVALID_PARAMS": "Parámetros incorrectos",

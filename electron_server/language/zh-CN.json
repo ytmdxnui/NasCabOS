@@ -264,7 +264,19 @@
       "SUBTITLE_CONFIG_SAVED": "字幕设置已保存",
       "TRANSCODE_TEMP_DIR_NOT_EXIST": "转码临时目录不存在",
       "TRANSCODE_TEMP_DIR_NOT_DIR": "转码临时路径不是目录",
-      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "转码临时目录不可写"
+      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "转码临时目录不可写",
+      "FEED_FETCH_SUCCESS": "获取推送列表成功",
+      "FEED_FETCH_FAILED": "获取推送列表失败",
+      "FEED_NO_VALID_PATH": "没有可推送的影音目录",
+      "PLAYED_REPORT_FAILED": "播放次数统计失败",
+      "DISLIKE_ADD_SUCCESS": "已标记为不喜爱",
+      "DISLIKE_ADD_FAILED": "标记不喜爱失败",
+      "DISLIKE_REMOVE_SUCCESS": "已取消不喜爱",
+      "DISLIKE_REMOVE_FAILED": "取消不喜爱失败",
+      "DISLIKE_STATS_FAILED": "获取不喜爱统计失败",
+      "DISLIKE_BATCH_DELETE_SUCCESS": "批量删除成功",
+      "DISLIKE_BATCH_DELETE_FAILED": "批量删除失败",
+      "DISLIKE_INDEX_NOT_FOUND": "视频索引不存在"
     },
     "book": {
       "BOOK_SOURCE_LIST_SUCCESS": "获取图书来源目录成功",
@@ -394,7 +406,8 @@
       "ERROR": "发生错误",
       "NOT_FOUND": "未找到",
       "UNAUTHORIZED": "未授权",
-      "FORBIDDEN": "禁止访问"
+      "FORBIDDEN": "禁止访问",
+      "PARAM_ERROR": "参数错误"
     },
     "mediaTool": {
       "INVALID_PARAMS": "参数错误",

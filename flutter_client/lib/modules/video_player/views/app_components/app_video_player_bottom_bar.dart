@@ -8,11 +8,17 @@ class AppVideoPlayerBottomBar extends GetView<PlayerController> {
 
   @override
   Widget build(BuildContext context) {
-    return Obx(
-      () => AnimatedOpacity(
-        opacity: controller.showControls.value ? 1.0 : 0.0,
-        duration: const Duration(milliseconds: 300),
-        child: Align(
+    return Obx(() {
+      // 手机端底栏：暂停时显示，播放时隐藏（手动唤出的控制条期间也显示）。
+      // 隐藏时同时禁止命中，避免透明按钮挡住画面手势。
+      final visible =
+          controller.showControls.value || !controller.isPlaying.value;
+      return IgnorePointer(
+        ignoring: !visible,
+        child: AnimatedOpacity(
+          opacity: visible ? 1.0 : 0.0,
+          duration: const Duration(milliseconds: 300),
+          child: Align(
           alignment: Alignment.bottomCenter,
           child: Container(
             decoration: const BoxDecoration(
@@ -26,22 +32,6 @@ class AppVideoPlayerBottomBar extends GetView<PlayerController> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    IconButton(
-                      icon: Obx(
-                        () => Icon(
-                          controller.isLandscape.value
-                              ? Icons.stay_current_portrait
-                              : Icons.stay_current_landscape,
-                          color: Colors.white,
-                        ),
-                      ),
-                      onPressed: controller.toggleOrientation,
-                    ),
-                  ],
-                ),
                 // 恢复播放提示（倒计时内显示，可点击从头开始）
                 Obx(() {
                   final count = controller.resumeTipCountdown.value;
@@ -136,30 +126,6 @@ class AppVideoPlayerBottomBar extends GetView<PlayerController> {
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        IconButton(
-                          icon: Icon(
-                            controller.isPlaying.value
-                                ? Icons.pause
-                                : Icons.play_arrow,
-                            color: Colors.white,
-                            size: 32,
-                          ),
-                          onPressed: controller.togglePlay,
-                        ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.skip_previous,
-                            color: Colors.white,
-                          ),
-                          onPressed: controller.playPrev,
-                        ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.skip_next,
-                            color: Colors.white,
-                          ),
-                          onPressed: controller.playNext,
-                        ),
                         if (isLandscape)
                           IconButton(
                             icon: const Icon(
@@ -231,6 +197,16 @@ class AppVideoPlayerBottomBar extends GetView<PlayerController> {
                             AppVideoMenus.showMoreMenu(context, controller);
                           },
                         ),
+                        // 画面适配模式（右下角）：正常 → 拉伸 → 平铺 循环切换
+                        IconButton(
+                          icon: Icon(
+                            _fitModeIcon(controller.videoFitMode.value),
+                            color: Colors.white,
+                          ),
+                          onPressed: () => controller.cycleVideoFitMode(
+                            viewport: MediaQuery.sizeOf(context),
+                          ),
+                        ),
                       ],
                     ),
                   );
@@ -241,6 +217,18 @@ class AppVideoPlayerBottomBar extends GetView<PlayerController> {
         ),
       ),
     );
+  });
+  }
+
+  IconData _fitModeIcon(String mode) {
+    switch (mode) {
+      case 'stretch':
+        return Icons.crop;
+      case 'fill':
+        return Icons.open_in_full;
+      default:
+        return Icons.aspect_ratio;
+    }
   }
 
   String _formatQuality(String quality) {

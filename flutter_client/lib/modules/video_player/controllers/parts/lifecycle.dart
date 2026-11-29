@@ -145,6 +145,8 @@ extension PlayerLifecycle on PlayerController {
     saveProgress();
     stopAutoSave();
     _stopPositionPolling();
+    _switchGuardTimer?.cancel();
+    _switchGuardTimer = null;
     _singleLoopCooldownTimer?.cancel();
     _singleLoopCooldownTimer = null;
     _singleLoopCooldown = false;

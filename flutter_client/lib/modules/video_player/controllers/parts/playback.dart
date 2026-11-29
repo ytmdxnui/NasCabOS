@@ -252,6 +252,15 @@ extension PlayerPlayback on PlayerController {
         ? lastPosition
         : null;
 
+    if (!keepPosition) {
+      // 真正切到下一条：清掉上一条遗留的片尾进度/时长。
+      // 新源就绪前若仍保留「position≈duration」，会被 listener 误判成播放结束而再跳一条。
+      position.value = Duration.zero;
+      duration.value = Duration.zero;
+      _sourceDurationSeconds = null;
+      _sourceFileSizeBytes = null;
+    }
+
     if (keepPosition) {
       _pendingResumePosition = null;
       _resumeSeekBakedIntoUrlSeconds = null;
@@ -280,6 +289,7 @@ extension PlayerPlayback on PlayerController {
 
     if (playlist.isEmpty || currentIndex.value >= playlist.length) {
       isUrlSource.value = false;
+      if (initGeneration == _initGeneration) _finishVideoSwitch();
       return;
     }
 
@@ -294,9 +304,23 @@ extension PlayerPlayback on PlayerController {
       _reloadRetryCount = 0;
       _isRecoveringFromError = false;
       _isPlaybackErrorDialogOpen = false;
-      _autoSwitchedToTranscode = false;
+      _autoSwitchedToFvp = false;
+      // 真正切到下一条：重置静默黑屏检测状态，让新片重新有机会触发自动切核。
+      _blackScreenSince = null;
+      _blackScreenRecoveryStarted = false;
       _resumeSeekBakedIntoUrlSeconds = null;
+      _isFeedRandomStart = false;
       _resetAutoSkipState(clearSegments: true);
+      // 切换视频：画质默认回到原画。此前一旦某条原画失败自动切了转码，
+      // currentQuality 会整会话停在转码档，后续视频全都「默认转码」。
+      // P2P 大文件 / 老容器 / 不支持编码等自动转码规则在后面按条重新判定。
+      currentQuality.value = 'original';
+      // 切换视频：重置标记与手势状态
+      syncCurrentMarkState();
+      _resetPlayReportState();
+      _resetScrubState();
+      playStateIndicator.value = null;
+      playStateIndicatorVisible.value = false;
     }
 
     if (isUrl && currentQuality.value != 'original') {
@@ -328,6 +352,12 @@ extension PlayerPlayback on PlayerController {
         !isUrl &&
         currentQuality.value == 'original') {
       applyAndroidFvpEngineIfNeeded();
+    }
+
+    if (!keepPosition) {
+      // 随机刷长视频：从随机时间段起播。需在生成播放 URL 前定好，
+      // 这样转码首包就能带上 seek，不必先拉一段从 0 秒起点的内容再跳。
+      _applyFeedRandomStartPosition();
     }
 
     final apiController = ApiController.instance;
@@ -508,7 +538,12 @@ extension PlayerPlayback on PlayerController {
       if (!keepPosition) {
         final pref = _pendingPreference;
         if (pref != null) {
-          await applyPreference(pref);
+          // 随机刷长视频随机起播：只沿用音轨/字幕偏好，不套用上次观看进度，
+          // 否则这里会把前面定好的随机起播点重新覆盖成「续播位置」。
+          final effectivePref = _isFeedRandomStart
+              ? (Map<String, dynamic>.from(pref)..remove('playback_position'))
+              : pref;
+          await applyPreference(effectivePref);
           if (currentQuality.value != 'original') {
             await loadWebSubtitleIfNeeded(force: true);
           }
@@ -573,7 +608,8 @@ extension PlayerPlayback on PlayerController {
           _markResumeApplied(
             Duration(seconds: _resumeSeekBakedIntoUrlSeconds!),
           );
-          shouldShowResumeTip = true;
+          // 随机刷长视频的随机起播不是「续播」，不弹「已为您继续播放」
+          shouldShowResumeTip = !_isFeedRandomStart;
         } else if (_pendingResumePosition != null &&
             _pendingResumePosition!.inSeconds > 10) {
           var target = _pendingResumePosition!;
@@ -582,7 +618,7 @@ extension PlayerPlayback on PlayerController {
           _pendingResumePosition = null;
           if (target.inSeconds > 10) {
             _markResumeApplied(target);
-            shouldShowResumeTip = true;
+            shouldShowResumeTip = !_isFeedRandomStart;
             if (currentQuality.value != 'original') {
               final t = target;
               Future<void>.delayed(const Duration(milliseconds: 150), () {
@@ -622,6 +658,9 @@ extension PlayerPlayback on PlayerController {
           }
         }
       }
+
+      // 随机起播只作用于本条首次起播；后续 keepPosition 重建不再走随机逻辑
+      _isFeedRandomStart = false;
 
       await _ensureMacosAudioOutputActive();
       await localEngine.setVolume(volume.value);
@@ -665,6 +704,11 @@ extension PlayerPlayback on PlayerController {
       }
       isPlaying.value = true;
 
+      // 新源已真正起播：解除「切换中」封锁，片尾判定恢复生效。
+      // 用 initGeneration 复核，避免被已废弃的旧初始化提前解锁。
+      if (initGeneration == _initGeneration) {
+        _finishVideoSwitch();
+      }
       localEngine.addListener(_videoListener);
 
       if (currentQuality.value != 'original') {
@@ -784,6 +828,9 @@ extension PlayerPlayback on PlayerController {
     }
     isPlaying.value = true;
 
+    if (initGeneration == _initGeneration) {
+      _finishVideoSwitch();
+    }
     engine.addListener(_videoListener);
 
     if (currentQuality.value != 'original') {

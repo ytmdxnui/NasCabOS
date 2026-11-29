@@ -1,19 +1,6 @@
 part of '../video_player_controller.dart';
 
 extension PlayerTracks on PlayerController {
-  String _currentPlaybackExtForWebCheck() {
-    if (playlist.isEmpty ||
-        currentIndex.value < 0 ||
-        currentIndex.value >= playlist.length) {
-      return '';
-    }
-    final item = playlist[currentIndex.value];
-    final internalPath = item['internalPath']?.toString().trim() ?? '';
-    final pathValue = item['path']?.toString().trim() ?? '';
-    final candidate = internalPath.isNotEmpty ? internalPath : pathValue;
-    return path.extension(candidate).toLowerCase();
-  }
-
   /// 切换音轨
   Future<void> setAudioTrack(String trackLabel, {bool force = false}) async {
     if (currentAudioTrack.value == trackLabel && !force) return;
@@ -185,31 +172,21 @@ extension PlayerTracks on PlayerController {
     return false;
   }
 
-  /// Android 原画：仅对 ExoPlayer 难以直链的容器强制转码（对齐 TV 端）。
+  /// Android 原画：不再按扩展名/编码「预先」切转码。
+  ///
+  /// 之前 m2ts/mts/ts/vob 一进来就被强制转码，而转码依赖服务端 ffmpeg；
+  /// ffmpeg 缺失或该片子原画本就能硬解时，结果是「原画能放、换码反而放不了」。
+  /// 现在统一「原画优先」：先直接播原画，只有真的报错才由失败兜底链决定切转码。
   void checkAndroidIfNeedTranscode() {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
-    if (playbackEngineType.value != PlaybackEngineType.media3) return;
-    if (currentQuality.value != 'original') return;
-
-    final ext = path
-        .extension(currentSourcePathForInfo())
-        .toLowerCase()
-        .replaceFirst('.', '');
-    const forceTranscodeExtensions = {
-      'm2ts',
-      'mts',
-      'm2t',
-      'ts',
-      'vob',
-    };
-    if (forceTranscodeExtensions.contains(ext)) {
-      currentQuality.value = defaultTranscodeQuality;
-      _playId ??= const Uuid().v4();
-    }
+    // 有意留空：保留方法签名供各调用点使用，避免各处重复判断。
   }
 
   /// AVI / XviD、10-bit H.264 等 Media3 难直链的片源，自动切 FVP（10-bit HEVC 仍走 Media3）。
+  ///
+  /// 随机刷（连续消费）不切 FVP：FVP 在部分安卓机上只有声音没有画面，
+  /// 随机刷宁可直接转码，也不要把一条「有声无画」的流推给用户。
   bool applyAndroidFvpEngineIfNeeded() {
+    if (onLoadMore != null) return false;
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
     if (playbackEngineType.value != PlaybackEngineType.media3) return false;
     if (currentQuality.value != 'original') return false;
@@ -222,77 +199,15 @@ extension PlayerTracks on PlayerController {
     return applyPlaybackEngineForCurrentSource(PlaybackEngineType.fvp);
   }
 
-  /// 检查Web端是否需要转码
+  /// Web 端：不再按容器/编码元数据「预先」切转码。
+  ///
+  /// 之前 AC3/DTS 音轨、m2ts 容器、Safari HEVC 一进来就被强制转码，
+  /// 但这些片子很多原画就能直接播；一旦服务端 ffmpeg 不可用或该编码转码失败，
+  /// 结果就是「原画能放、自动换码反而放不了」。
+  /// 现在统一「原画优先」：先播原画，只有真的报错才由失败兜底链决定切转码。
   void checkWebIfNeedTranscode() {
-    if (!kIsWeb) return;
-    // Web端自动检测是否需要转码
-    if (currentQuality.value == 'original') {
-      bool needTranscode = false;
-      String? unsupportedReason;
-      const unsupportedContainers = ['.m2ts', '.mts', '.ssif'];
-      final playbackExt = _currentPlaybackExtForWebCheck();
-      if (unsupportedContainers.contains(playbackExt)) {
-        needTranscode = true;
-        unsupportedReason = 'Container $playbackExt not supported on Web';
-      }
-      // 1. 检查音频编码
-      // 常见Web不支持的音频: eac3, ac3, dts, truehd
-      // 支持: aac, mp3, opus, vorbis, flac (部分)
-      final unsupportedAudio = [
-        'eac3',
-        'ac3',
-        'dts',
-        'truehd',
-        'dts-hd',
-        'mlp',
-      ];
-      print("检测web端是否需要转吗:当前音频:${currentAudioTrack.value}");
-      //检查一下当前选中的音频是否需要转码
-      for (final s in _rawAudioTracks) {
-        if (s['label'] == currentAudioTrack.value) {
-          final codec = s['codec_name']?.toString().toLowerCase() ?? '';
-          print("当前音频编码:$codec");
-          if (unsupportedAudio.contains(codec)) {
-            needTranscode = true;
-            unsupportedReason = 'Audio codec $codec not supported on Web';
-            break;
-          }
-        }
-      }
-
-      // 2. 视频（仅 Safari）：HEVC 原画直链常整包拉流、失败后再重试；Chrome 不支持时会较快终止，不拉全文件。
-      if (DeviceUtils.isWebSafariBrowser &&
-          !needTranscode &&
-          _rawVideoTracks.isNotEmpty) {
-        const safariHevcVideo = [
-          'hevc',
-          'h265',
-          'hev1',
-          'hvc1',
-        ];
-        for (final v in _rawVideoTracks) {
-          final vc = v['codec_name']?.toString().toLowerCase() ?? '';
-          if (vc.isEmpty) continue;
-          if (safariHevcVideo.contains(vc)) {
-            needTranscode = true;
-            unsupportedReason =
-                'Video codec $vc (HEVC): Safari Web 原画不稳定，已切换转码';
-            break;
-          }
-        }
-      }
-
-      // Web 端字幕由独立组件渲染，不再触发“自动切转码”。
-
-      if (needTranscode) {
-        print('Auto switching to transcode: $unsupportedReason');
-        // 切换到默认转码质量  如果当前不在转码状态 才切换
-        if (currentQuality.value == 'original') {
-          currentQuality.value = defaultTranscodeQuality;
-          _playId ??= const Uuid().v4();
-        }
-      }
-    }
+    // 有意留空：保留方法签名供各调用点使用。Web 端字幕由独立组件渲染，
+    // 也不再因为字幕触发自动转码。
   }
 
   /// 是否是无字幕

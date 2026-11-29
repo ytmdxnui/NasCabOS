@@ -130,6 +130,28 @@ class tableVideoIndex {
           END;
         `,
       },
+      {
+        name: 'trg_video_index_delete_video_dislike',
+        sql: `
+          CREATE TRIGGER trg_video_index_delete_video_dislike
+          AFTER DELETE ON video_index
+          FOR EACH ROW
+          BEGIN
+            DELETE FROM video_dislike WHERE index_id = OLD.id;
+          END;
+        `,
+      },
+      {
+        name: 'trg_video_index_delete_video_play_stat',
+        sql: `
+          CREATE TRIGGER trg_video_index_delete_video_play_stat
+          AFTER DELETE ON video_index
+          FOR EACH ROW
+          BEGIN
+            DELETE FROM video_play_stat WHERE index_id = OLD.id;
+          END;
+        `,
+      },
     ];
 
     for (const t of triggers) {

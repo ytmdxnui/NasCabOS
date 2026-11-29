@@ -68,6 +68,7 @@ dependencies:
   path_provider: ^2.1.5
   wechat_assets_picker: ^10.1.1
   video_player: ^2.10.1
+  video_player_platform_interface: ^6.4.0 # 画面适配模式：直连 VideoPlayerPlatform.instance 下发 object-fit
   window_manager: ^0.5.1
   wakelock_plus: ^1.4.0
   uuid: ^4.5.2
@@ -115,6 +116,19 @@ dependency_overrides:
     path: packages/audio_service
   dchs_motion_sensors:
     path: packages/dchs_motion_sensors
+  # image 4.11.0 的 png_decoder 用到 archive 4.7+ 的 ZLibDecoder.decodeLazy，
+  # 而 pdf 3.12.0 约束 archive <4.1.0，导致 web 编译报 decodeLazy 未定义，这里统一提升
+  archive: ^4.7.1
+  # 当前 Flutter SDK 的 TextInputClient 新增 onFocusReceived()，
+  # flutter_quill 11.5.0 未实现会让 web 编译直接失败（QuillRawEditorState），必须 11.6.0+
+  flutter_quill: 11.6.0
+  # pubspec.lock 曾意外损坏触发全量升级；把播放链路/GetX 锁回上次实测可用的版本，
+  # 避免 video_player 2.14 / get 4.7.3 等行为差异引入回归
+  video_player: 2.11.1
+  video_player_android: 2.9.5
+  video_player_avfoundation: 2.12.0
+  get: 4.7.2
+  web: 1.1.1
 
 dev_dependencies:
   flutter_test:

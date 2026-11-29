@@ -5,6 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart'
+    show VideoPlayerPlatform;
+import 'package:video_player_web_hls/video_player_web_hls.dart'
+    show VideoPlayerPluginHls;
 import 'package:web/web.dart' as web;
 import '../../../../core/api/api_controller.dart';
 import '../../../../core/api/p2p_rtc_stub.dart'
@@ -798,6 +802,27 @@ class _WebP2pVideoResource {
 
 void setFvpAudioTracks(VideoPlayerController controller, List<int> tracks) {
   // Web no-op
+}
+
+/// Web 端画面适配：通过 video 元素 object-fit 实现。
+/// [mode]：normal=contain（等比留黑边）、stretch=cover（等比放大铺满裁边）、
+/// fill=fill（不保比例铺满）。object-fit 不在 sizing CSS 的 !important
+/// 范围内，内联样式直接生效；插件未就绪/非本插件时静默忽略。
+void applyWebVideoObjectFit(VideoPlayerController controller, String mode) {
+  final fit = switch (mode) {
+    'stretch' => 'cover',
+    'fill' => 'fill',
+    _ => 'contain',
+  };
+  try {
+    final platform = VideoPlayerPlatform.instance;
+    if (platform is VideoPlayerPluginHls) {
+      // playerId 即插件 _videoPlayers 的键；getter 标了 visibleForTesting，
+      // 但这是插件键与控制器关联的唯一公开途径。
+      // ignore: invalid_use_of_visible_for_testing_member
+      platform.setObjectFit(controller.playerId, fit);
+    }
+  } catch (_) {}
 }
 
 void setFvpSubtitleTracks(VideoPlayerController controller, List<int> tracks) {

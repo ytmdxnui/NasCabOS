@@ -1,19 +1,29 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import '../controllers/video_player_controller.dart';
 import '../playback/playback_video_surface.dart';
 import 'components/web_subtitle_overlay.dart';
+import 'app_components/app_video_gesture_layer.dart';
 import 'app_components/app_video_player_top_bar.dart';
 import 'app_components/app_video_player_bottom_bar.dart';
 import 'app_components/app_video_center_controls.dart';
+import 'app_components/app_video_scrub_overlay.dart';
+import 'app_components/app_video_side_actions.dart';
 import '../../../utils/device_utils.dart';
 
 class AppVideoPlayerPage extends StatefulWidget {
   final List<Map<String, dynamic>>? playlist;
   final int initialIndex;
+  final Future<List<Map<String, dynamic>>> Function()? loadMore;
 
-  const AppVideoPlayerPage({super.key, this.playlist, this.initialIndex = 0});
+  const AppVideoPlayerPage({
+    super.key,
+    this.playlist,
+    this.initialIndex = 0,
+    this.loadMore,
+  });
 
   @override
   State<AppVideoPlayerPage> createState() => _AppVideoPlayerPageState();
@@ -24,14 +34,16 @@ class _AppVideoPlayerPageState extends State<AppVideoPlayerPage> {
   bool _isControllerCreated = false;
   bool _handlingBack = false;
 
-  final GlobalKey _scrubLayoutKey = GlobalKey();
+  /// 桌面/网页端上一条/下一条的防抖时间戳（毫秒），滚轮连发时不至于一次跳过好几条
+  int _lastSwitchMs = 0;
 
-  /// 横向滑动进度预览（松手后 seek）
-  bool _scrubActive = false;
-  Duration _scrubOrigin = Duration.zero;
-  double _scrubAccumDx = 0;
-  Duration? _scrubPreview;
-  Offset? _scrubLastGlobalPosition;
+  /// 桌面端没有手势层，用方向键/滚轮模拟移动端的上下滑切片
+  void _tryVerticalSwitch(bool toNext) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastSwitchMs < 450) return;
+    _lastSwitchMs = now;
+    controller.handleVerticalSwipe(toNext: toNext);
+  }
 
   @override
   void initState() {
@@ -72,11 +84,18 @@ class _AppVideoPlayerPageState extends State<AppVideoPlayerPage> {
       }
     }
 
+    final loadMoreFromArgs = args?['loadMore'];
+    final loadMore = widget.loadMore ??
+        (loadMoreFromArgs is Future<List<Map<String, dynamic>>> Function()
+            ? loadMoreFromArgs
+            : null);
+
     if (playlist != null && playlist.isNotEmpty) {
       controller.openPlaylist(
         items: playlist,
         initialIndex: initialIndex,
         maxRetryCount: maxRetryFromArgs,
+        loadMore: loadMore,
       );
     }
   }
@@ -90,87 +109,6 @@ class _AppVideoPlayerPageState extends State<AppVideoPlayerPage> {
     super.dispose();
   }
 
-  String _formatDuration(Duration d) {
-    String twoDigits(int n) => n.toString().padLeft(2, '0');
-    final twoDigitMinutes = twoDigits(d.inMinutes.remainder(60));
-    final twoDigitSeconds = twoDigits(d.inSeconds.remainder(60));
-    return '${twoDigits(d.inHours)}:$twoDigitMinutes:$twoDigitSeconds';
-  }
-
-  void _onMobileLongPressStart(LongPressStartDetails details) {
-    if (controller.isLocked.value) return;
-    controller.setCtrlSpeedBoost(true);
-  }
-
-  void _onMobileLongPressEnd(LongPressEndDetails details) {
-    controller.setCtrlSpeedBoost(false);
-  }
-
-  void _onMobileLongPressCancel() {
-    controller.setCtrlSpeedBoost(false);
-  }
-
-  void _onHorizontalDragStart(DragStartDetails details) {
-    if (controller.isLocked.value) return;
-    if (!controller.isInitialized.value) return;
-    if (controller.duration.value <= Duration.zero) return;
-    _scrubActive = true;
-    _scrubOrigin = controller.position.value;
-    _scrubAccumDx = 0;
-    _scrubLastGlobalPosition = details.globalPosition;
-    setState(() => _scrubPreview = _scrubOrigin);
-    HapticFeedback.lightImpact();
-  }
-
-  void _onHorizontalDragUpdate(DragUpdateDetails details) {
-    if (!_scrubActive) return;
-    _scrubLastGlobalPosition = details.globalPosition;
-    final w = MediaQuery.sizeOf(context).width;
-    if (w < 1) return;
-    _scrubAccumDx += details.delta.dx;
-    final totalMs = controller.duration.value.inMilliseconds;
-    final deltaMs = (_scrubAccumDx / w * totalMs).round();
-    final ms = (_scrubOrigin.inMilliseconds + deltaMs).clamp(0, totalMs);
-    setState(() => _scrubPreview = Duration(milliseconds: ms));
-  }
-
-  /// 手指是否在顶部 25% 取消区内（相对播放器全屏区域）
-  bool _isPointerInScrubCancelZone(Offset? global) {
-    if (global == null) return false;
-    final box = _scrubLayoutKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize || !box.attached) return false;
-    final local = box.globalToLocal(global);
-    final h = box.size.height;
-    final w = box.size.width;
-    if (local.dy < 0 || local.dy > h * 0.25) return false;
-    if (local.dx < 0 || local.dx > w) return false;
-    return true;
-  }
-
-  void _endScrub({required bool applySeek}) {
-    if (!_scrubActive) return;
-    _scrubActive = false;
-    _scrubLastGlobalPosition = null;
-    final target = _scrubPreview;
-    setState(() => _scrubPreview = null);
-    if (applySeek && target != null) {
-      controller.seekTo(target);
-      HapticFeedback.selectionClick();
-    }
-  }
-
-  void _onHorizontalDragEnd(DragEndDetails details) {
-    final cancel = _isPointerInScrubCancelZone(_scrubLastGlobalPosition);
-    if (cancel) {
-      HapticFeedback.lightImpact();
-    }
-    _endScrub(applySeek: !cancel);
-  }
-
-  void _onHorizontalDragCancel() {
-    _endScrub(applySeek: false);
-  }
-
   Future<bool> _onWillPop() async {
     if (!DeviceUtils.isMobile) return true;
     if (_handlingBack) return false;
@@ -182,176 +120,40 @@ class _AppVideoPlayerPageState extends State<AppVideoPlayerPage> {
     return false;
   }
 
-  Widget _buildMobileScrubOverlay() {
-    final preview = _scrubPreview;
-    if (preview == null) return const SizedBox.shrink();
-    final total = controller.duration.value;
-    final totalMs = total.inMilliseconds;
-    final progress = totalMs > 0 ? preview.inMilliseconds / totalMs : 0.0;
-    final delta = preview - _scrubOrigin;
-    final forward = delta >= Duration.zero;
-
-    // Positioned 必须是 Stack 的直接子节点；放在 LayoutBuilder 内会导致布局异常（全屏异常底色、顶部区高度为 0）。
-    return Stack(
-      fit: StackFit.expand,
-      clipBehavior: Clip.none,
-      children: [
-        Align(
-          alignment: Alignment.topCenter,
-          child: FractionallySizedBox(
-            widthFactor: 1,
-            heightFactor: 0.25,
-            alignment: Alignment.topCenter,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.black.withValues(alpha: 0.82),
-                      Colors.black.withValues(alpha: 0.48),
-                      Colors.transparent,
-                    ],
-                    stops: const [0.0, 0.42, 1.0],
-                  ),
-                ),
-                child: SafeArea(
-                  bottom: false,
-                  minimum: EdgeInsets.zero,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 6, 20, 8),
-                    child: Center(
-                      child: Text(
-                        'player_scrub_cancel_zone_hint'.tr,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.94),
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          height: 1.3,
-                          shadows: [
-                            Shadow(
-                              color: Colors.black.withValues(alpha: 0.55),
-                              blurRadius: 8,
-                              offset: const Offset(0, 1),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-        IgnorePointer(
-          child: Center(
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 320),
-              margin: const EdgeInsets.symmetric(horizontal: 24),
-              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
-              decoration: BoxDecoration(
-                color: const Color(0xCC0D0D0D),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.45),
-                    blurRadius: 28,
-                    offset: const Offset(0, 12),
-                  ),
-                ],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        forward
-                            ? Icons.fast_forward_rounded
-                            : Icons.fast_rewind_rounded,
-                        color: Colors.white.withValues(alpha: 0.85),
-                        size: 26,
-                      ),
-                      const SizedBox(width: 14),
-                      Flexible(
-                        child: Text(
-                          '${_formatDuration(preview)} / ${_formatDuration(total)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.fade,
-                          softWrap: false,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
-                            height: 1.2,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(3),
-                    child: SizedBox(
-                      height: 4,
-                      width: double.infinity,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          ColoredBox(
-                            color: Colors.white.withValues(alpha: 0.18),
-                          ),
-                          FractionallySizedBox(
-                            widthFactor: progress.clamp(0.0, 1.0),
-                            heightFactor: 1,
-                            alignment: Alignment.centerLeft,
-                            child: const ColoredBox(
-                              color: Color(0xFF448AFF),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
+  Widget _buildVideoSurface(PlayerController ctrl) {
+    return Obx(() {
+      final engine = ctrl.playbackEngine.value;
+      if (engine == null || !ctrl.shouldMountVideoSurface) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final videoSurface = PlaybackVideoSurface(
+        engine: engine,
+        onNativeViewCreated: ctrl.onMedia3SurfaceReady,
+        // 点击由手势层统一处理，避免双触发
+        onSurfaceTap: null,
+        // 画面适配模式（正常/拉伸/平铺），底栏右下角按钮循环切换
+        videoFitMode: ctrl.videoFitMode,
+      );
+      // 注意：画面不得包任何会反复重建的包装（旧版双指缩放的 Obx+Transform
+      // 曾因闭包自捕获引发 widget 树自环 → 灰屏卡死；平台视图缩放本身也会
+      // 破坏合成黑屏），双指缩放功能已整体移除，画面直接参与 Stack 布局。
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          videoSurface,
+          if (!ctrl.isInitialized.value)
+            const Center(child: CircularProgressIndicator()),
+        ],
+      );
+    });
   }
 
   Widget _buildPlayerStack(BuildContext context) {
+    final isMobile = DeviceUtils.isMobile;
     return Stack(
       alignment: Alignment.center,
       children: [
-        Positioned.fill(
-          child: Obx(() {
-            final engine = controller.playbackEngine.value;
-            if (engine == null || !controller.shouldMountVideoSurface) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                PlaybackVideoSurface(
-                  engine: engine,
-                  onNativeViewCreated: controller.onMedia3SurfaceReady,
-                  onSurfaceTap: controller.handlePlayerTap,
-                ),
-                if (!controller.isInitialized.value)
-                  const Center(child: CircularProgressIndicator()),
-              ],
-            );
-          }),
-        ),
+        Positioned.fill(child: _buildVideoSurface(controller)),
         Positioned.fill(
           child: Obx(
             () => WebSubtitleOverlay(
@@ -360,9 +162,42 @@ class _AppVideoPlayerPageState extends State<AppVideoPlayerPage> {
             ),
           ),
         ),
+        // 手势层须位于原生画面之上、控制条之下；桌面/网页端同样挂载，
+        // 以便用鼠标左右拖动快进快退、上下拖动切换视频
+        Positioned.fill(child: AppVideoGestureLayer(desktop: !isMobile)),
         const AppVideoPlayerTopBar(),
         const AppVideoCenterControls(),
         const AppVideoPlayerBottomBar(),
+        const Positioned.fill(child: AppVideoScrubOverlay()),
+        const AppVideoSideActions(),
+        // 单点播放/暂停状态指示（600ms 淡出）
+        Obx(() {
+          final playing = controller.playStateIndicator.value ?? false;
+          final visible =
+              controller.playStateIndicatorVisible.value &&
+              controller.playStateIndicator.value != null;
+          return IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: visible ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 200),
+              child: Center(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.black45,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white70, width: 2),
+                  ),
+                  padding: const EdgeInsets.all(12),
+                  child: Icon(
+                    playing ? Icons.play_arrow : Icons.pause,
+                    color: Colors.white,
+                    size: 44,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }),
         Obx(() {
           if (!controller.isCtrlSpeedBoost.value) {
             return const SizedBox.shrink();
@@ -395,30 +230,14 @@ class _AppVideoPlayerPageState extends State<AppVideoPlayerPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 记录当前播放视口尺寸：拉伸/平铺的方向匹配与 Media3 模式下发都要用它
+    controller.lastFitViewport = MediaQuery.sizeOf(context);
     return WillPopScope(
       onWillPop: _onWillPop,
       child: Scaffold(
         backgroundColor: Colors.black,
         body: DeviceUtils.isMobile
-            ? GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: controller.handlePlayerTap,
-                onLongPressStart: _onMobileLongPressStart,
-                onLongPressEnd: _onMobileLongPressEnd,
-                onLongPressCancel: _onMobileLongPressCancel,
-                onHorizontalDragStart: _onHorizontalDragStart,
-                onHorizontalDragUpdate: _onHorizontalDragUpdate,
-                onHorizontalDragEnd: _onHorizontalDragEnd,
-                onHorizontalDragCancel: _onHorizontalDragCancel,
-                child: Stack(
-                  key: _scrubLayoutKey,
-                  fit: StackFit.expand,
-                  children: [
-                    _buildPlayerStack(context),
-                    _buildMobileScrubOverlay(),
-                  ],
-                ),
-              )
+            ? Stack(fit: StackFit.expand, children: [_buildPlayerStack(context)])
             : KeyboardListener(
                 focusNode: FocusNode(),
                 autofocus: true,
@@ -429,6 +248,14 @@ class _AppVideoPlayerPageState extends State<AppVideoPlayerPage> {
                     } else if (event.logicalKey ==
                         LogicalKeyboardKey.arrowRight) {
                       controller.fastForward(seconds: 30);
+                    } else if (event.logicalKey ==
+                        LogicalKeyboardKey.arrowDown) {
+                      // 与移动端上滑一致：下一条
+                      _tryVerticalSwitch(true);
+                    } else if (event.logicalKey ==
+                        LogicalKeyboardKey.arrowUp) {
+                      // 与移动端下滑一致：上一条
+                      _tryVerticalSwitch(false);
                     } else if (event.logicalKey == LogicalKeyboardKey.space) {
                       controller.togglePlay();
                     } else if (event.logicalKey ==
@@ -443,9 +270,19 @@ class _AppVideoPlayerPageState extends State<AppVideoPlayerPage> {
                     }
                   }
                 },
-                child: GestureDetector(
-                  onTap: controller.handlePlayerTap,
-                  child: _buildPlayerStack(context),
+                child: Listener(
+                  onPointerSignal: (event) {
+                    if (event is PointerScrollEvent) {
+                      final dy = event.scrollDelta.dy;
+                      if (dy.abs() < 1) return;
+                      // 滚轮下滚=下一条，上滚=上一条，与方向键同语义
+                      _tryVerticalSwitch(dy > 0);
+                    }
+                  },
+                  child: GestureDetector(
+                    onTap: controller.handlePlayerTap,
+                    child: _buildPlayerStack(context),
+                  ),
                 ),
               ),
       ),

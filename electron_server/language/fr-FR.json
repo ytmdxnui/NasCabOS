@@ -249,7 +249,19 @@
       "SUBTITLE_CONFIG_SAVED": "Subtitle settings saved",
       "TRANSCODE_TEMP_DIR_NOT_EXIST": "Le répertoire temporaire de transcodage n'existe pas",
       "TRANSCODE_TEMP_DIR_NOT_DIR": "Le chemin temporaire de transcodage n'est pas un répertoire",
-      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "Le répertoire temporaire de transcodage n'est pas accessible en écriture"
+      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "Le répertoire temporaire de transcodage n'est pas accessible en écriture",
+      "FEED_FETCH_SUCCESS": "Flux récupéré avec succès",
+      "FEED_FETCH_FAILED": "Échec de la récupération du flux",
+      "FEED_NO_VALID_PATH": "Aucun répertoire de vidéos lisible",
+      "PLAYED_REPORT_FAILED": "Échec de l’enregistrement du nombre de lectures",
+      "DISLIKE_ADD_SUCCESS": "Marqué comme « je n’aime pas »",
+      "DISLIKE_ADD_FAILED": "Échec du marquage « je n’aime pas »",
+      "DISLIKE_REMOVE_SUCCESS": "« Je n’aime pas » retiré",
+      "DISLIKE_REMOVE_FAILED": "Échec du retrait de « je n’aime pas »",
+      "DISLIKE_STATS_FAILED": "Échec de la récupération des statistiques « je n’aime pas »",
+      "DISLIKE_BATCH_DELETE_SUCCESS": "Suppression groupée réussie",
+      "DISLIKE_BATCH_DELETE_FAILED": "Échec de la suppression groupée",
+      "DISLIKE_INDEX_NOT_FOUND": "Index vidéo introuvable"
     },
     "book": {
       "BOOK_SOURCE_LIST_SUCCESS": "Sources de livres récupérées avec succès",
@@ -352,7 +364,8 @@
       "ERROR": "Une erreur s'est produite",
       "NOT_FOUND": "Non trouvé",
       "UNAUTHORIZED": "Non autorisé",
-      "FORBIDDEN": "Interdit"
+      "FORBIDDEN": "Interdit",
+      "PARAM_ERROR": "Paramètres non valides"
     },
     "mediaTool": {
       "INVALID_PARAMS": "Paramètres invalides",

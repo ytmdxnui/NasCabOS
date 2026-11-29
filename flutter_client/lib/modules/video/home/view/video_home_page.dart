@@ -5,6 +5,7 @@ import '../../base/beans/video_item_bean.dart';
 import '../../video_main/controller/video_main_controller.dart';
 import '../../list/view/video_list_page.dart';
 import '../controller/video_home_page_controller.dart';
+import '../../feed/view/video_feed_entry_card.dart';
 import 'parts/video_recommend_section.dart';
 import 'parts/video_recent_add_section.dart';
 import 'parts/video_recent_play_section.dart';
@@ -50,6 +51,8 @@ class _VideoHomePageState extends State<VideoHomePage> {
         return Column(
           children: [
             // _TopBar(onRefresh: () => ctrl.refreshAll(showLoading: true)),
+            // 随机刷入口：无数据时也要能看到，故放在 Expanded 之外
+            const VideoFeedEntryCard(),
             Expanded(
               child: Obx(() {
                 final noData =

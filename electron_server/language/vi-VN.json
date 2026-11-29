@@ -249,7 +249,19 @@
       "SUBTITLE_CONFIG_SAVED": "Subtitle settings saved",
       "TRANSCODE_TEMP_DIR_NOT_EXIST": "Thư mục tạm transcode không tồn tại",
       "TRANSCODE_TEMP_DIR_NOT_DIR": "Đường dẫn tạm transcode không phải là thư mục",
-      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "Thư mục tạm transcode không thể ghi"
+      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "Thư mục tạm transcode không thể ghi",
+      "FEED_FETCH_SUCCESS": "Lấy bảng tin thành công",
+      "FEED_FETCH_FAILED": "Không thể lấy bảng tin",
+      "FEED_NO_VALID_PATH": "Không có đường dẫn thư viện video nào có thể phát",
+      "PLAYED_REPORT_FAILED": "Không thể ghi nhận số lần phát",
+      "DISLIKE_ADD_SUCCESS": "Đã đánh dấu không thích",
+      "DISLIKE_ADD_FAILED": "Đánh dấu không thích thất bại",
+      "DISLIKE_REMOVE_SUCCESS": "Đã bỏ đánh dấu không thích",
+      "DISLIKE_REMOVE_FAILED": "Bỏ đánh dấu không thích thất bại",
+      "DISLIKE_STATS_FAILED": "Không thể lấy thống kê không thích",
+      "DISLIKE_BATCH_DELETE_SUCCESS": "Xóa hàng loạt thành công",
+      "DISLIKE_BATCH_DELETE_FAILED": "Xóa hàng loạt thất bại",
+      "DISLIKE_INDEX_NOT_FOUND": "Không tìm thấy chỉ mục video"
     },
     "book": {
       "BOOK_SOURCE_LIST_SUCCESS": "Lấy nguồn sách thành công",
@@ -352,7 +364,8 @@
       "ERROR": "Đã xảy ra lỗi",
       "NOT_FOUND": "Không tìm thấy",
       "UNAUTHORIZED": "Không được ủy quyền",
-      "FORBIDDEN": "Bị cấm"
+      "FORBIDDEN": "Bị cấm",
+      "PARAM_ERROR": "Tham số không hợp lệ"
     },
     "mediaTool": {
       "INVALID_PARAMS": "Tham số không hợp lệ",

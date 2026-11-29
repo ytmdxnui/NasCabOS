@@ -240,7 +240,14 @@ class _EpisodeIntroList extends StatelessWidget {
     if (_isShowingAllEpisodes) {
       final playlist = items
           .map(
-            (e) => {'path': _pickEpisodePath(e), 'name': _pickEpisodeName(e)},
+            (e) => {
+              'path': _pickEpisodePath(e),
+              'name': _pickEpisodeName(e),
+              if (((e['id'] as num?)?.toInt() ?? 0) > 0)
+                'indexId': (e['id'] as num).toInt(),
+              'isFavorite': e['is_favorite'] == true,
+              'isDisliked': e['is_disliked'] == true,
+            },
           )
           .where((e) => (e['path']?.toString() ?? '').trim().isNotEmpty)
           .toList();
@@ -604,7 +611,14 @@ class _EpisodeFileList extends StatelessWidget {
     if (_isShowingAllEpisodes) {
       final playlist = items
           .map(
-            (e) => {'path': _pickEpisodePath(e), 'name': _pickEpisodeName(e)},
+            (e) => {
+              'path': _pickEpisodePath(e),
+              'name': _pickEpisodeName(e),
+              if (((e['id'] as num?)?.toInt() ?? 0) > 0)
+                'indexId': (e['id'] as num).toInt(),
+              'isFavorite': e['is_favorite'] == true,
+              'isDisliked': e['is_disliked'] == true,
+            },
           )
           .where((e) => (e['path']?.toString() ?? '').trim().isNotEmpty)
           .toList();

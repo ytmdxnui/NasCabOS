@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
@@ -53,6 +54,17 @@ class Media3PlayerSession(
     private var triedSoftwareDecodeFallback: Boolean = false
     /** 硬解已失败：后续 openUrl 同 URL 直接走 FFmpeg 软解，避免 Flutter 重试又重置为硬解。 */
     private var videoSoftwareDecodeOnly: Boolean = false
+
+    /** 当前片源是否含视频轨（onTracksChanged 采集）。仅音频片源不应判黑屏。 */
+    var hasVideoTrack: Boolean = false
+        private set
+
+    /**
+     * 当前片源是否真正渲染过首帧（onRenderedFirstFrame 置位）。
+     * 有视频轨 + 已起播 + 长时间未出首帧 = 静默黑屏，Dart 侧据此自动切 FVP。
+     */
+    var renderedFirstFrame: Boolean = false
+        private set
 
     private fun buildRenderersFactory(
         rendererMode: Int,
@@ -125,6 +137,11 @@ class Media3PlayerSession(
                     maybeSelectExternalSidecarTextTrack()
                 }
 
+                override fun onRenderedFirstFrame() {
+                    renderedFirstFrame = true
+                    Media3PlaybackHost.emitState(playerId, exo)
+                }
+
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     Media3PlaybackHost.emitState(playerId, exo)
                 }
@@ -139,6 +156,12 @@ class Media3PlayerSession(
             },
         )
         return exo
+    }
+
+    /** 换源/重建播放器时清零渲染状态，让静默黑屏判定只针对当前片源。 */
+    private fun resetRenderState() {
+        hasVideoTrack = false
+        renderedFirstFrame = false
     }
 
     private fun ensurePlayer(
@@ -161,6 +184,7 @@ class Media3PlayerSession(
         extensionRendererMode = rendererMode
         videoSoftwareDecodeOnly = softwareVideoOnly
         trackSelector = DefaultTrackSelector(appContext)
+        resetRenderState()
         val exo = createExoPlayer(headers, rendererMode, softwareVideoOnly)
         player = exo
         playerViewRef?.player = exo
@@ -215,6 +239,7 @@ class Media3PlayerSession(
         requestHeaders = headers
         extensionRendererMode = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
         trackSelector = DefaultTrackSelector(appContext)
+        resetRenderState()
         val newExo =
             createExoPlayer(
                 headers,
@@ -254,6 +279,23 @@ class Media3PlayerSession(
         playerView.useController = false
         configureSubtitleView(playerView)
         player?.let { playerView.player = it }
+    }
+
+    /**
+     * 画面适配模式（右下角按钮循环切换，Flutter 侧已做「视频方向 == 视口方向」门控）：
+     * - normal  等比缩放留黑边（FIT）
+     * - stretch 保持比例放大到铺满视口，超出裁掉（ZOOM）
+     * - fill    不保比例直接铺满（FILL）
+     */
+    fun applyVideoFit(mode: String) {
+        val view = playerViewRef ?: return
+        view.setResizeMode(
+            when (mode) {
+                "stretch" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                "fill" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            },
+        )
     }
 
     private fun configureSubtitleView(playerView: PlayerView) {
@@ -298,6 +340,7 @@ class Media3PlayerSession(
         if (urlChanged) {
             triedSoftwareDecodeFallback = false
             videoSoftwareDecodeOnly = false
+            resetRenderState()
         }
         mainUrl = url
         lastFormatHint = formatHint
@@ -461,6 +504,10 @@ class Media3PlayerSession(
         subtitleTrackRefs =
             tracks.groups.filter { group ->
                 group.type == C.TRACK_TYPE_TEXT && group.length > 0
+            }
+        hasVideoTrack =
+            tracks.groups.any { group ->
+                group.type == C.TRACK_TYPE_VIDEO && group.length > 0
             }
     }
 

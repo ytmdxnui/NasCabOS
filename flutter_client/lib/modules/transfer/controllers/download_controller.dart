@@ -6,7 +6,6 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
@@ -28,6 +27,7 @@ import '../../../core/api/api_controller.dart';
 import '../../../utils/toast_util.dart';
 import '../../../utils/file_util.dart';
 import '../../../utils/android_public_downloads.dart';
+import '../../../utils/download_dir_util.dart';
 import '../../../utils/dialog_util.dart';
 import '../models/transfer_task.dart';
 import '../../files/service/file_api_service.dart';
@@ -155,9 +155,8 @@ class DownloadController extends GetxController
   }) async {
     String? saveDir;
     if (Platform.isAndroid || Platform.isIOS) {
-      // 移动端默认保存到文档目录下的 NasCabDownload
-      final appDir = await getApplicationDocumentsDirectory();
-      saveDir = p.join(appDir.path, 'NasCabDownload');
+      // 移动端：优先使用「设置」里配置的下载文件夹，未设置回退默认目录
+      saveDir = await DownloadDirUtil.resolveMobileDir();
       final dir = Directory(saveDir);
       if (!await dir.exists()) {
         await dir.create(recursive: true);
@@ -221,8 +220,8 @@ class DownloadController extends GetxController
 
     String? saveDir;
     if (Platform.isAndroid || Platform.isIOS) {
-      final appDir = await getApplicationDocumentsDirectory();
-      saveDir = p.join(appDir.path, 'NasCabDownload');
+      // 与视频下载一致：使用设置里配置的下载文件夹
+      saveDir = await DownloadDirUtil.resolveMobileDir();
       final dir = Directory(saveDir);
       if (!await dir.exists()) {
         await dir.create(recursive: true);

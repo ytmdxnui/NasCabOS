@@ -41,6 +41,12 @@ class Media3PlaybackEngine extends PlaybackEngine {
   @override
   bool get canHotSwapSource => _viewId != null && _initialized;
 
+  @override
+  void applyVideoFit(String mode) {
+    if (_viewId == null) return;
+    _invoke('setVideoFit', {'mode': mode});
+  }
+
   int get _playerId => _viewId ?? -1;
 
   Future<dynamic> _invoke(String method, [Map<String, dynamic>? args]) {
@@ -92,6 +98,15 @@ class Media3PlaybackEngine extends PlaybackEngine {
         ? Duration(milliseconds: bufferedMs)
         : Duration.zero;
 
+    // 视频渲染状态：供控制层识别「有声音有进度但视频轨没出帧」的静默黑屏。
+    // renderedFirstFrame 只置不清，换源由 Media3PlayerSession.resetRenderState 清零后
+    // 重新上报 false，Dart 侧在切源时也会重置快照，避免旧片源的 true 污染新片源。
+    final hasVideoTrack = event['hasVideoTrack'] == true;
+    final videoWidth = event['videoWidth'] is int ? event['videoWidth'] as int : 0;
+    final videoHeight =
+        event['videoHeight'] is int ? event['videoHeight'] as int : 0;
+    final renderedFirstFrame = event['renderedFirstFrame'] == true;
+
     _value = _value.copyWith(
       isInitialized: initialized || _value.isInitialized,
       isPlaying: playing,
@@ -102,6 +117,10 @@ class Media3PlaybackEngine extends PlaybackEngine {
       buffered: bufferedEnd > Duration.zero
           ? [DurationRange(Duration.zero, bufferedEnd)]
           : _value.buffered,
+      hasVideoTrack: hasVideoTrack,
+      videoWidth: videoWidth,
+      videoHeight: videoHeight,
+      renderedFirstFrame: renderedFirstFrame || _value.renderedFirstFrame,
     );
     notifyListeners();
   }
@@ -195,6 +214,11 @@ class Media3PlaybackEngine extends PlaybackEngine {
       isInitialized: true,
       hasError: false,
       errorDescription: null,
+      // 换源：清掉上一条的视频渲染快照，静默黑屏检测从零开始
+      hasVideoTrack: false,
+      videoWidth: 0,
+      videoHeight: 0,
+      renderedFirstFrame: false,
     );
     notifyListeners();
   }

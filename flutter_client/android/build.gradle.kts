@@ -38,9 +38,23 @@ val newBuildDir: Directory =
 rootProject.layout.buildDirectory.value(newBuildDir)
 
 subprojects {
-    val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
-    project.layout.buildDirectory.value(newSubprojectBuildDir)
+    // 仅对本工程内的子模块重映射构建目录。pub 缓存里的插件位于其它盘符，
+    // 跨盘符的相对路径无法计算，Kotlin 2.4 会直接报 "different roots"。
+    val projectPath = project.projectDir.toPath().toAbsolutePath()
+    val rootPath = rootProject.projectDir.toPath().toAbsolutePath()
+    if (projectPath.startsWith(rootPath)) {
+        val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
+        project.layout.buildDirectory.value(newSubprojectBuildDir)
+    }
 }
+subprojects {
+    // AGP 9.3.1 的 lint 在 JDK 17 上会因 CommentDetector 抛 NoSuchMethodError 崩溃，
+    // 发布构建只需要产物，这里跳过 lintVital 相关任务。
+    tasks.matching { it.name.startsWith("lintVital") }.configureEach {
+        enabled = false
+    }
+}
+
 subprojects {
     project.evaluationDependsOn(":app")
 }
@@ -64,6 +78,10 @@ subprojects {
 
     plugins.withId("com.android.library") {
         extensions.configure<LibraryExtension> {
+            // AGP 9 起 compileSdk 必须显式声明，很多 pub 插件未声明，这里统一兜底
+            if (compileSdk == null) {
+                compileSdk = 36
+            }
             ndkVersion = "28.2.13676358"
             if (project.name == "qr_code_scanner") {
                 namespace = "net.touchcapture.qr.flutterqr"

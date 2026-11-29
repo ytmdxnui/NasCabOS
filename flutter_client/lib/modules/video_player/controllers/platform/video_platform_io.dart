@@ -68,13 +68,18 @@ String _lowerExtFromSource(String src) {
   }
 }
 
-/// Media3/ExoPlayer 无原生解封装器的旧容器（如 AVI），原画应改走 FVP。
+/// Media3/ExoPlayer 无原生解封装器的旧容器（如 AVI、RM/RMVB、FLV），原画应改走 FVP。
+/// .ogg/.3gp 仍交给 Media3（ExoPlayer 原生支持），无需列入。
 const Set<String> androidMedia3LegacyContainerExtensions = {
   'avi',
   'wmv',
   'asf',
   'mpg',
   'mpeg',
+  'rm',
+  'rmvb',
+  'flv',
+  'f4v',
 };
 
 bool androidLegacyContainerNeedsFvpEngine(String sourcePath) {
@@ -397,6 +402,9 @@ void disposeVideoController(VideoPlayerController controller) {
 void setFvpAudioTracks(VideoPlayerController controller, List<int> tracks) {
   controller.setAudioTracks(tracks);
 }
+
+/// 非 Web 空操作；Web 实现通过 video 元素 object-fit 设置画面适配。
+void applyWebVideoObjectFit(VideoPlayerController controller, String mode) {}
 
 void setFvpSubtitleTracks(VideoPlayerController controller, List<int> tracks) {
   print("设置内置字幕 $tracks");

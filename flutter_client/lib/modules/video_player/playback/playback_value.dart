@@ -18,6 +18,10 @@ class PlaybackValue {
     this.playbackSpeed = 1.0,
     this.isLooping = false,
     this.aspectRatio = 16 / 9,
+    this.hasVideoTrack = false,
+    this.videoWidth = 0,
+    this.videoHeight = 0,
+    this.renderedFirstFrame = false,
   });
 
   final bool isInitialized;
@@ -32,6 +36,16 @@ class PlaybackValue {
   final bool isLooping;
   final double aspectRatio;
 
+  /// 当前片源是否含视频轨（仅音频片源不应判黑屏）。
+  final bool hasVideoTrack;
+
+  /// 原生上报的视频宽高（<=0 表示尚未解出视频尺寸）。
+  final int videoWidth;
+  final int videoHeight;
+
+  /// 是否真正渲染过首帧。有视频轨 + 起播后长时间未出帧 = 静默黑屏。
+  final bool renderedFirstFrame;
+
   PlaybackValue copyWith({
     bool? isInitialized,
     bool? isPlaying,
@@ -44,6 +58,10 @@ class PlaybackValue {
     double? playbackSpeed,
     bool? isLooping,
     double? aspectRatio,
+    bool? hasVideoTrack,
+    int? videoWidth,
+    int? videoHeight,
+    bool? renderedFirstFrame,
   }) {
     return PlaybackValue(
       isInitialized: isInitialized ?? this.isInitialized,
@@ -57,6 +75,10 @@ class PlaybackValue {
       playbackSpeed: playbackSpeed ?? this.playbackSpeed,
       isLooping: isLooping ?? this.isLooping,
       aspectRatio: aspectRatio ?? this.aspectRatio,
+      hasVideoTrack: hasVideoTrack ?? this.hasVideoTrack,
+      videoWidth: videoWidth ?? this.videoWidth,
+      videoHeight: videoHeight ?? this.videoHeight,
+      renderedFirstFrame: renderedFirstFrame ?? this.renderedFirstFrame,
     );
   }
 }

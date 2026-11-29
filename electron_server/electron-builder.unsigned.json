@@ -1,0 +1,122 @@
+{
+  "appId": "com.nascabos.server",
+  "productName": "NasCabOSServer",
+  "asar": true,
+  "asarUnpack": [
+    "**/*.node",
+    "**/node_modules/**"
+  ],
+  "files": [
+    {
+      "filter": [
+        "**/*",
+        "!**/*.{map,md,ts}",
+        "!**/node_modules/**/{test,tests,__tests__,docs,doc,example,examples,demo,samples}/**/*",
+        "!**/node_modules/**/README*",
+        "!web/*",
+        "!build/*",
+        "!buildScripts/*",
+        "!libs/ffmpeg/bin/*",
+        "!libs/ffprobe/bin/*",
+        "!libs/transmission/**/*",
+        "!libs/rclone/**/*",
+        "!libs/sftpgo/**/*",
+        "!libs/openlist/**/*",
+        "!libs/sharp/**/*",
+        "!tmp/*",
+        "!.npmrc",
+        "!.gitignore",
+        "!package-lock.json",
+        "!package-en.json",
+        "!package-pure.json",
+        "!configJson/**/*",
+        "!dockerFiles/**/*",
+        "!gitInstall/**/*",
+        "!dist/**/*",
+        "!vendor/**/*"
+      ]
+    }
+  ],
+  "extraFiles": [
+    "database/geonames.sqlite",
+    "web/**/*",
+    "language/*",
+    "onnx_models/**/*",
+    "libs/foliate-js-main/**/*",
+    "libs/ffprobe/bin/${os}/${arch}/",
+    "libs/ffmpeg/bin/${os}/${arch}/",
+    "libs/rclone/${os}/${arch}/",
+    "libs/sftpgo/${os}/${arch}/",
+    "libs/openlist/${os}/${arch}/",
+    "libs/transmission/${os}/${arch}/",
+    "libs/sharp/${os}/${arch}/",
+    "libs/256x256.png",
+    "libs/logo-tray.png",
+    "libs/logo.png",
+    "libs/logo.ico",
+    "libs/transcodetest_h264",
+    "libs/transcodetest_h265",
+    "libs/tray-linux.png",
+    "libs/tray-mac.png",
+    "libs/tray-mac@2x.png",
+    "libs/tray-mac@3x.png",
+    "libs/tray-win.png"
+  ],
+  "dmg": {
+    "sign": true,
+    "contents": [
+      {
+        "x": 410,
+        "y": 150,
+        "type": "link",
+        "path": "/Applications"
+      },
+      {
+        "x": 130,
+        "y": 150,
+        "type": "file"
+      }
+    ]
+  },
+  "mac": {
+    "darkModeSupport": true,
+    "category": "public.app-category.medical",
+    "identity": "MPCJ7BR2XR",
+    "hardenedRuntime": true,
+    "gatekeeperAssess": false,
+    "entitlements": "build/entitlements.mac.plist",
+    "entitlementsInherit": "build/entitlements.mac.plist",
+    "icon": "libs/logo.png",
+    "target": [
+      "dmg"
+    ]
+  },
+  "win": {
+    "icon": "libs/logo.png",
+    "requestedExecutionLevel": "asInvoker",
+    "target": [
+      "nsis"
+    ]
+  },
+  "linux": {
+    "icon": "libs/256x256.png",
+    "target": [
+      "appimage"
+    ]
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowElevation": false,
+    "allowToChangeInstallationDirectory": false,
+    "perMachine": false,
+    "deleteAppDataOnUninstall": false,
+    "runAfterFinish": true,
+    "createDesktopShortcut": "always",
+    "shortcutName": "NasCabOSServer",
+    "include": "build/nsis/installer.nsh",
+    "installerHeaderIcon": "libs/logo.ico",
+    "installerIcon": "libs/logo.ico",
+    "uninstallerIcon": "libs/logo.ico",
+    "multiLanguageInstaller": true
+  }
+}

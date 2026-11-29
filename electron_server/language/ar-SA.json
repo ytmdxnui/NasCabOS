@@ -249,7 +249,19 @@
       "SUBTITLE_CONFIG_SAVED": "Subtitle settings saved",
       "TRANSCODE_TEMP_DIR_NOT_EXIST": "مجلد الترميز المؤقت غير موجود",
       "TRANSCODE_TEMP_DIR_NOT_DIR": "مسار الترميز المؤقت ليس مجلداً",
-      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "مجلد الترميز المؤقت غير قابل للكتابة"
+      "TRANSCODE_TEMP_DIR_NOT_WRITABLE": "مجلد الترميز المؤقت غير قابل للكتابة",
+      "FEED_FETCH_SUCCESS": "تم جلب قائمة التوصيات بنجاح",
+      "FEED_FETCH_FAILED": "فشل جلب قائمة التوصيات",
+      "FEED_NO_VALID_PATH": "لا يوجد مجلد مكتبة وسائط صالح لاقتراح الفيديوهات",
+      "PLAYED_REPORT_FAILED": "فشل تسجيل عدد مرات التشغيل",
+      "DISLIKE_ADD_SUCCESS": "تم وضع علامة عدم الإعجاب",
+      "DISLIKE_ADD_FAILED": "فشل وضع علامة عدم الإعجاب",
+      "DISLIKE_REMOVE_SUCCESS": "تمت إزالة علامة عدم الإعجاب",
+      "DISLIKE_REMOVE_FAILED": "فشل إزالة علامة عدم الإعجاب",
+      "DISLIKE_STATS_FAILED": "فشل جلب إحصائيات عدم الإعجاب",
+      "DISLIKE_BATCH_DELETE_SUCCESS": "تم الحذف الجماعي بنجاح",
+      "DISLIKE_BATCH_DELETE_FAILED": "فشل الحذف الجماعي",
+      "DISLIKE_INDEX_NOT_FOUND": "فهرس الفيديو غير موجود"
     },
     "book": {
       "BOOK_SOURCE_LIST_SUCCESS": "تم جلب مجلدات مصدر الكتب بنجاح",
@@ -352,7 +364,8 @@
       "ERROR": "حدث خطأ",
       "NOT_FOUND": "غير موجود",
       "UNAUTHORIZED": "غير مصرح",
-      "FORBIDDEN": "الوصول مرفوض"
+      "FORBIDDEN": "الوصول مرفوض",
+      "PARAM_ERROR": "معلمات غير صالحة"
     },
     "mediaTool": {
       "INVALID_PARAMS": "معلمات خاطئة",

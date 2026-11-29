@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Flutter PlatformView 里必须用 TextureView，不能用默认的 SurfaceView：
+  SurfaceView 不被 Flutter 的合成器接管，表现为画面区域一片灰（平台视图占位色），
+  而音频与播放进度完全正常。
+-->
+<androidx.media3.ui.PlayerView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    app:surface_type="texture_view"
+    app:resize_mode="fit"
+    app:shutter_background_color="@android:color/black" />

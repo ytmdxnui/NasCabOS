@@ -34,9 +34,11 @@ object Media3PlaybackHost {
 
     fun emitState(playerId: Int, player: ExoPlayer) {
         val sink = eventSinks[playerId] ?: return
+        val session = sessions[playerId]
         val duration = player.duration.coerceAtLeast(0L)
         val position = player.currentPosition.coerceAtLeast(0L)
         val buffered = player.bufferedPosition.coerceAtLeast(0L)
+        val videoSize = player.videoSize
         mainHandler.post {
             sink.success(
                 mapOf(
@@ -46,6 +48,12 @@ object Media3PlaybackHost {
                     "positionMs" to position,
                     "durationMs" to duration,
                     "bufferedPositionMs" to buffered,
+                    // 视频渲染状态：供 Dart 侧识别「有声音有进度但视频轨没出帧」的静默黑屏，
+                    // 这类场景不会触发 onPlayerError，只能靠这些字段判定并自动切 FVP。
+                    "hasVideoTrack" to (session?.hasVideoTrack ?: false),
+                    "videoWidth" to videoSize.width,
+                    "videoHeight" to videoSize.height,
+                    "renderedFirstFrame" to (session?.renderedFirstFrame ?: false),
                 ),
             )
         }
