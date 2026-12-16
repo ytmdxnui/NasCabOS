@@ -1,57 +1,135 @@
-# NasCab OS
+# NasCab OS · Personal Enhanced Edition
 
 > [简体中文](README.cn.md) | **English**
 
-This is the official source repository of NasCab OS. Official website: <https://nas.cab>
+This repository is based on the upstream [nascab/NasCabOS](https://github.com/nascab/NasCabOS). It keeps all original capabilities (photos, videos, music, books, files, sharing, downloads, Docker, remote terminal, etc.) and adds a set of personally developed enhancements. **This is a personal fork, not an official NasCab release.**
 
-NasCabOS is a cross-platform NAS software that lets you remotely manage your photos, videos, music, books, and files. It also supports file sharing, Transmission downloads, Docker management, remote terminal, and more.
+> The repository is public. Downloads and feedback are welcome.
+
+## Download & Install (Two Apps)
+
+Release page: [GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.5-android1.2.9)
+
+| App | Version | Size | MD5 | Download |
+| --- | --- | --- | --- | --- |
+| Windows Server Installer (x64, built-in Web client) | 1.2.5 | 268,346,201 bytes | `eeb771938d9a3d41c7b75179146e717e` | [Download exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.5-android1.2.9/NasCabOSServer-Setup-1.2.5-win-x64.exe) |
+| Android Client APK (armv7 + arm64) | 1.2.9+29 | 187,218,430 bytes | `4c0fb93f1a764fc92cf29314e13c038c` | [Download APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.5-android1.2.9/NasCabOS-Android-1.2.9.apk) |
+
+**How to use**
+
+1. Install and start the **Windows Server** first and complete the setup wizard. The latest Web client is bundled inside the server; open `http://<NAS-IP>:<port>/` in a browser.
+2. Install the **Android Client APK** on an Android device and connect it to the same server.
+3. The Windows installer uses the unsigned configuration, so Windows may warn about an unknown publisher; the APK is signed with the project's own keystore.
+
+## Featured Enhancements
+
+### 1. Short-video Random Feed (shared by Video Library & Multi-tag App)
+
+- **Random recommendation**: prefers videos with fewer plays (random among equal play counts), excludes videos disliked by the current user, deduplicates items per session, and keeps cycling so the feed never dies.
+- **Pagination**: automatically loads the next page when the player reaches the end of the list; empty pages retry once without exclusions, and network failures do not permanently lock "has more".
+- **Orientation-based feed**: landscape mode only pushes landscape videos (`width > height`), portrait mode only pushes portrait videos (`width < height`). Switching orientation resets the session and refetches a matching list; normal playback is unaffected.
+- **Random start for long videos**: in feed mode, videos longer than 10 minutes start at a random point between 10% and 60% of the duration (leaving at least 60 seconds at the tail); normal playback keeps resume behavior.
+- **Play reporting & bad-video skipping**: reporting counts once per video per session when playback actually starts; unplayable videos are skipped automatically in feed mode with a guard toast if too many are skipped in a row.
+- **Entry points**: mobile home/video library as well as desktop/Web video library expose the Random Feed entry and the double-tap behavior switch.
+
+### 2. Multi-tag Short Video App
+
+- **Standalone built-in app**: new "Short Video" icon on the home screen without overriding the original video library; tag configuration is stored per user on the server.
+- **Tag model**:
+  - fixed order: **All → Favorites (toggleable) → custom tags**, defaulting to All;
+  - when enabled, Favorites is the fixed second tab and only plays videos favorited by the current user; it can be disabled again;
+  - custom tags accept a name and one or more source folders, and only push videos from those folders.
+- **Permission safety**: server intersects the selected folders with the user's valid media paths (keeping the narrower scope) to prevent unauthorized access.
+- **Unique tag names**: only one tag per name is allowed (trimmed, case-insensitive). The client blocks duplicates on add/edit with a toast; the server also deduplicates on read/write and cleans historical duplicates.
+- **Action feedback**: saving pops the editor and shows "Tag saved"; duplicate names, missing folders, save failures, delete success/failure and Favorites toggle all show explicit toasts; delete has a confirmation dialog and shows "Tag deleted".
+- **Tabbed playback**: every tag owns an independent random-feed session (exclusion set / has more). The tag bar appears at the top when paused, supports horizontal scrolling and tap-to-switch, and reuses the player's slide-out/slide-in animation; desktop/Web are aligned.
+
+### 3. Player Gestures & Interaction
+
+- **Vertical swipe switching**: swipe up/down on mobile, arrow keys `↑/↓` and mouse wheel on desktop/Web; the picture follows the drag with damping, and after release past the threshold plays a 240ms slide-out → real source switch → slide-in from the opposite side.
+- **Swipe-to-preload**: once vertical intent is detected, the target video's stream info and byte prefix are prefetched immediately. On devices supporting Media3 hot-swap, the switch starts on release in parallel with the slide-out animation, greatly reducing black-screen waiting.
+- **Horizontal scrub**: drag left/right to show a time overlay and seek on release; mouse dragging works on desktop/Web too. Mapping is proportional to duration with a minimum step (fixed mapping when duration is unknown), and seek completion is verified.
+- **Global double-tap action**: a persisted "Double-tap behavior" setting (shared by the video library and multi-tag app) chooses Favorite or Dislike. Double-tapping any playing video (video library, photo timeline videos, file/URL sources, etc.) performs the configured mark with success/removal feedback.
+- **Favorite / Dislike / Block directory**: vertical action rail on the right side of the player; Favorite and Dislike are mutually exclusive; "Block directory" marks all videos in the current video's directory as disliked with confirmation and a marked-count toast.
+- **Fit modes**: cycle Normal / Stretch (aspect-preserving cover, cropped) / Fill (stretch to fill) from the bottom-right button; applied consistently on Media3 native, FVP and Web.
+- **Orientation & fullscreen**: mobile orientation switching triggers orientation-matched feed refetching; desktop/Web switch between wide mode and centered portrait frame; desktop fullscreen enter/exit restores window state.
+- **Playback robustness**: original quality is preferred (no metadata-only forced transcoding); on Android, Media3 failures fall back to FVP once, and feed mode skips the item if it still fails. Native render-state reporting detects silent black screens (playing with audio but no first frame) and switches engine automatically. Switch generations/mutexes prevent end-of-video events from skipping multiple items during fast swipes; end-of-video auto-advances to the next item.
+- **Redesigned player UI**: new top title/tag bar, bottom controls, center controls, side action rail, scrub overlay and lock UI for a more familiar short-video experience.
+
+### 4. Favorite / Dislike System
+
+- **Video library**: Favorite and Dislike are mutually exclusive; states stay in sync across detail page, player action rail and double-tap marking.
+- **Dislike management (admin)**: new admin page/API with summary stats (videos, total dislikes, users involved), minimum-dislike-count filter, multi-select batch delete (removes video files and cleans index/marks with path-permission checks), and one-click clear-all.
+- **Photo timeline & gallery**: photo favorite/dislike mutual exclusion and a new `/api/photo/dislike/toggle` API; timeline items return `is_disliked`; videos in the photo timeline can be marked by double-tap in the player.
+
+### 5. Local Cache, Prefetch & Playback Engine
+
+- **Multi-session Range memory cache**: `VideoRangeCacheManager` is now an LRU multi-session cache (up to 10 recent video sessions in feed mode); normal playback still clears to a single session to bound memory.
+- **Prefix prefetch**: estimates the first 10 seconds of bytes from bitrate (2–32 MB clamp), fetches in 4 MB chunks through the local proxy cache, skips already-cached prefixes, additionally prefetches the last 1 MB of mp4/mov/m4v/3gp files (`moov` often lives at the tail); window covers the current item plus up to 4 following items and stops old windows on change.
+- **Stream info cache**: `/api/videoPlayer/info` caches the latest 24 paths and deduplicates in-flight requests, removing a network round trip for prefetched items.
+- **Android Media3 hot source swap**: reuses the existing PlatformView/ExoPlayer and only switches the media source instead of rebuilding native view/player on every swipe; resume/random-start positions are passed directly to native; native reports video track, first-frame rendered and video size for silent-black-screen detection and FVP fallback.
+- **Web compatibility**: Web has no local proxy or native Media3, so it falls back to direct URLs and the existing Web playback pipeline with consistent behavior.
+
+### 6. Photos & Gallery Viewer
+
+- **Vertical swipe with animation**: in the gallery/timeline photo viewer, swiping up/down switches to next/previous photo with drag-follow, damped rubber band, 12% screen-height commit threshold and 240ms slide-out/slide-in animations. When zoomed in, vertical dragging pans the image instead of switching; horizontal paging, pinch zoom and Live Photo stay compatible.
+- **Photo favorite/dislike**: photo timeline supports favorite/dislike mutual exclusion with synced list state, and timeline videos can be double-tap marked in the player.
+
+### 7. Client Experience & Others
+
+- **Mobile download folder setting**: new "Download folder" item in Settings with directory picker and writability check; falls back to the default `NasCabDownload`. Fixes download taps doing nothing on some Android devices due to an unwritable default directory (desktop keeps per-download confirmation).
+- **Web startup self-rescue**: init steps have timeouts to shorten blank/loading screens; if Web is still not up after 20 seconds, a "Force refresh (clear cache)" button appears that clears Service Worker and CacheStorage then reloads.
+- **Desktop/Web parity**: desktop/Web player now supports random feed, vertical switching, horizontal scrub, side action rail, tag bar, fit modes and pointer interactions with shared widgets/gesture policy.
+- **Localization**: new strings added to Chinese, English and other language files.
 
 ## Project Structure
 
-This repository contains the following projects:
-
 | Project | Description |
 | --- | --- |
-| electron_server | Backend, uses electron + express to provide local services |
-| flutter_client | Android + iOS + Windows + Mac clients, built with flutter for cross-platform support |
+| electron_server | Backend, Electron + Express local services |
+| flutter_client | Android + iOS + Windows + macOS + Web client built with Flutter |
 | tv_android | Android TV client |
 | tv_apple | Apple TV client |
-| harmony_client | HarmonyOS client, in development |
+| harmony_client | HarmonyOS client (in development) |
 
-## Running
+## Running & Building
 
-Server:
+**Server**
 
-First, download the dependency libraries and plugins provided in the releases (<https://github.com/nascab/NasCabOS/releases>), then extract the `libs` and `onnx_models` of the corresponding platform to the root directory of `electron_server`. `libs` contains third-party plugins, and `onnx_models` contains OCR model files used for image recognition.
-
-```bash
-npm i;
-npm start;
-```
-
-Client:
+Download `libs` and `onnx_models` for your platform from upstream releases (<https://github.com/nascab/NasCabOS/releases>) and extract them into the `electron_server` root:
 
 ```bash
-flutter pub get;
-flutter run -d win/ios/android/mac
+cd electron_server
+npm i
+npm start
 ```
 
-To serve the compiled web client from the server (static web access):
+**Client**
 
 ```bash
-Build the flutter web version and place it under the electron_server/web/main directory.
+cd flutter_client
+flutter pub get
+flutter run -d windows   # or android / ios / macos / chrome
 ```
 
-## Donations
+**Packaging**
 
-If NasCab OS is helpful to you, we welcome your support:
+```bash
+# Web
+cd flutter_client
+flutter build web --release
+# Copy the files under flutter_client/build/web to electron_server/web/main
 
-<div align="center">
+# Android APK
+flutter build apk --release --target-platform android-arm,android-arm64
 
-| WeChat Scan to Donate | PayPal |
-| --- | --- |
-| <img src="qrcode-wx.webp" width="200" alt="WeChat donation QR code" /> | [PayPal.Me/nascabos](https://paypal.me/nascabos) |
+# Windows server installer (unsigned config)
+cd electron_server
+npx electron-builder --win --x64 --config electron-builder.unsigned.json
+```
 
-</div>
+## Acknowledgements & Disclaimer
 
-Business cooperation / Contact us: ypptec@126.com / ypptec@gmail.com
+- Upstream project: [nascab/NasCabOS](https://github.com/nascab/NasCabOS), official website: <https://nas.cab>.
+- This is a personal enhanced fork; new features and changes were made by the repository maintainer, following the original LICENSE.
+- Release binaries here are personal builds, not official releases. Evaluate and back up your data before use.
