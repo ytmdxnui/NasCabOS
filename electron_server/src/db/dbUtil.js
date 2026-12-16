@@ -214,6 +214,10 @@ class DbUtil {
         connection: this.getConnectPhotoDb(),
       },
       {
+        fileName: 'tablePhotoDislike', //照片不喜爱表
+        connection: this.getConnectPhotoDb(),
+      },
+      {
         fileName: 'tablePhotoAlbum', //普通相册表
         connection: this.getConnectPhotoDb(),
       },

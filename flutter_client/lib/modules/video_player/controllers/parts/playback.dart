@@ -193,7 +193,9 @@ extension PlayerPlayback on PlayerController {
     if (kIsWeb || playbackEngineType.value != PlaybackEngineType.media3) {
       return false;
     }
-    if (!keepPosition) return false;
+    // 随机刷上下滑切条同样走热换源：复用同一个 PlatformView/ExoPlayer，
+    // 不销毁重建画面，避免切条后黑屏等待。
+    if (!keepPosition && onLoadMore == null) return false;
     final engine = playbackEngine.value;
     return engine != null && engine.canHotSwapSource;
   }
@@ -237,15 +239,16 @@ extension PlayerPlayback on PlayerController {
       await PlayerLifecycle._awaitGlobalDisposeQueueIfAndroid();
     }
     final initGeneration = ++_initGeneration;
-    if (!kIsWeb && !media3HotSwap) {
+    // 随机刷保留 10 个会话的前 10 秒缓存，不能每次切源都清空。
+    if (!kIsWeb && !media3HotSwap && onLoadMore == null) {
       VideoRangeCacheManager.instance.clear();
     }
     _transcodeSeekTimer?.cancel();
     _stopPositionPolling();
     if (!media3HotSwap) {
       isInitialized.value = false;
+      isPlaying.value = false;
     }
-    isPlaying.value = false;
     final lastPosition = switchPosition ?? position.value;
     final originalSeekAfterInit =
         currentQuality.value == 'original' && keepPosition
@@ -380,32 +383,45 @@ extension PlayerPlayback on PlayerController {
             lastPosition,
           );
 
+    var playableVideoUrl = videoUrl;
+    // 随机刷原画统一走本地代理：Range 缓存才能跨 10 个视频复用，
+    // 且首 10 秒命中后，片尾缺口仍由缓存层按需向 NAS 补齐。
+    if (onLoadMore != null &&
+        !kIsWeb &&
+        !isUrl &&
+        currentQuality.value == 'original' &&
+        isVideoRawFilePath((Uri.tryParse(videoUrl) ?? Uri()).path)) {
+      playableVideoUrl = await resolveFeedCachePlaybackUrl(videoUrl);
+    }
+
     if (_sourceDurationSeconds != null && _sourceDurationSeconds! > 0) {
       duration.value = Duration(seconds: _sourceDurationSeconds!);
     }
 
-    // Range 内存缓存仅 FVP 原画 rawFile 使用；Media3 直连或 P2P 透传代理。
+    // Range 内存缓存：普通播放仅 FVP 原画 mp4/mov 使用；随机刷所有内核都走本地代理。
     if (!kIsWeb &&
         currentQuality.value == 'original' &&
         !isUrl &&
-        playbackEngineType.value != PlaybackEngineType.media3) {
+        (playbackEngineType.value != PlaybackEngineType.media3 ||
+            onLoadMore != null)) {
       final p = path.trim();
       final dot = p.lastIndexOf('.');
       final mediaExt = (dot >= 0 && dot < p.length - 1)
           ? p.substring(dot).toLowerCase()
           : '';
-      final allowRangeCache = mediaExt == '.mp4' || mediaExt == '.mov';
+      final allowRangeCache =
+          onLoadMore != null || mediaExt == '.mp4' || mediaExt == '.mov';
       if (!allowRangeCache) {
         VideoRangeCacheManager.instance.clear();
       } else {
-      final parsed = Uri.tryParse(videoUrl);
-      if (parsed != null) {
-        VideoRangeCacheManager.instance.resetSession(
-          buildVideoRangeSessionKey(parsed, apiController.baseUrl),
-          fileSizeBytes: _sourceFileSizeBytes,
-          mediaPath: path,
-        );
-      }
+        final parsed = Uri.tryParse(playableVideoUrl);
+        if (parsed != null) {
+          VideoRangeCacheManager.instance.resetSession(
+            buildVideoRangeSessionKey(parsed, apiController.baseUrl),
+            fileSizeBytes: _sourceFileSizeBytes,
+            mediaPath: path,
+          );
+        }
       }
     }
 
@@ -426,7 +442,7 @@ extension PlayerPlayback on PlayerController {
           initGeneration: initGeneration,
           keepPosition: keepPosition,
           lastPosition: lastPosition,
-          videoUrl: videoUrl,
+          videoUrl: playableVideoUrl,
         );
       } catch (e) {
         isInitialized.value = false;
@@ -438,15 +454,15 @@ extension PlayerPlayback on PlayerController {
 
     PlaybackEngine? localEngine;
     final engineType = playbackEngineType.value;
-    final formatHint = formatHintFromUrl(videoUrl);
+    final formatHint = formatHintFromUrl(playableVideoUrl);
     final forceSoftwareVideoDecode =
         !kIsWeb &&
         engineType == PlaybackEngineType.fvp &&
         currentQuality.value == 'original' &&
         needsWindowsSoftwareVideoDecode(
           videoTracks: _rawVideoTracks,
-          sourcePath: fileInfo['internalPath']?.toString().trim().isNotEmpty ==
-                  true
+          sourcePath:
+              fileInfo['internalPath']?.toString().trim().isNotEmpty == true
               ? fileInfo['internalPath']!.toString()
               : path,
         );
@@ -463,7 +479,7 @@ extension PlayerPlayback on PlayerController {
           : Duration.zero;
       localEngine = await createPlaybackEngine(
         type: engineType,
-        url: videoUrl,
+        url: playableVideoUrl,
         requestKey: initKey,
         formatHint: formatHint,
         startPosition: media3StartPosition,
@@ -757,7 +773,8 @@ extension PlayerPlayback on PlayerController {
     }
   }
 
-  /// Media3 画质切换：复用 PlatformView/ExoPlayer，仅换 URL（对齐 TV playCurrent）。
+  /// Media3 热换源：复用 PlatformView/ExoPlayer，仅切换播放地址。
+  /// 用于画质切换，以及随机刷上下滑切条（不重建画面，避免黑屏等待）。
   Future<void> _initializePlayerMedia3HotSwap({
     required int initGeneration,
     required bool keepPosition,
@@ -772,19 +789,37 @@ extension PlayerPlayback on PlayerController {
     final formatHint = formatHintFromUrl(videoUrl);
     final directUrl = resolveDirectPlaybackUrl(videoUrl);
     final proxy = await resolveP2pProxyForNative(directUrl);
-    final startPosition = _media3StartPositionForInit(
-      keepPosition: keepPosition,
-      lastPosition: lastPosition,
-      originalSeekAfterInit: currentQuality.value == 'original' && keepPosition
-          ? lastPosition
-          : null,
-    );
+    // 切到下一条时，原画的随机起播/续播位置直接作为 native 起播点传入，
+    // 不需要先起播再 seek（少一次首包往返）。
+    final Duration startPosition;
+    if (!keepPosition) {
+      startPosition =
+          currentQuality.value == 'original' && _pendingResumePosition != null
+          ? _pendingResumePosition!
+          : Duration.zero;
+    } else {
+      startPosition = _media3StartPositionForInit(
+        keepPosition: keepPosition,
+        lastPosition: lastPosition,
+        originalSeekAfterInit: currentQuality.value == 'original' && keepPosition
+            ? lastPosition
+            : null,
+      );
+    }
 
     await engine.switchSource(
       uri: Uri.parse(proxy.url),
       formatHint: formatHint,
       startPosition: startPosition,
     );
+
+    if (!keepPosition) {
+      // 与完整重建路径保持一致：起播点已消费，清理遗留的续播/随机起播标记
+      _pendingResumePosition = null;
+      _resumeSeekBakedIntoUrlSeconds = null;
+      _isFeedRandomStart = false;
+      _pendingPreference = null;
+    }
 
     if (isClosed || _isClosingPlayer || initGeneration != _initGeneration) {
       return;
@@ -804,8 +839,7 @@ extension PlayerPlayback on PlayerController {
       } else {
         duration.value = engine.value.duration;
       }
-    } else if (_sourceDurationSeconds != null &&
-        _sourceDurationSeconds! > 0) {
+    } else if (_sourceDurationSeconds != null && _sourceDurationSeconds! > 0) {
       duration.value = Duration(seconds: _sourceDurationSeconds!);
     } else {
       duration.value = engine.value.duration;
@@ -815,7 +849,7 @@ extension PlayerPlayback on PlayerController {
       position.value = keepPosition
           ? lastPosition
           : Duration(seconds: _transcodeBaseSeconds);
-    } else if (keepPosition && startPosition > Duration.zero) {
+    } else if (startPosition > Duration.zero) {
       position.value = startPosition;
     }
 
@@ -932,8 +966,8 @@ extension PlayerPlayback on PlayerController {
     final internalPath = fileInfo['internalPath']?.toString().trim() ?? '';
     final explicitTranscodeSeek = _pendingTranscodeSeekSeconds;
     _pendingTranscodeSeekSeconds = null;
-    var seekSeconds = explicitTranscodeSeek ??
-        (keepPosition ? lastPosition.inSeconds : 0);
+    var seekSeconds =
+        explicitTranscodeSeek ?? (keepPosition ? lastPosition.inSeconds : 0);
     if (seekSeconds == 0 && !keepPosition && explicitTranscodeSeek == null) {
       final fromPref = _takeResumeSeekForInitialUrl(keepPosition: keepPosition);
       if (fromPref != null) seekSeconds = fromPref;

@@ -49,6 +49,7 @@ const defaultApps = [
   'folder',
   'photo',
   'movie',
+  'short_video',
   'book',
   'music',
   'note',

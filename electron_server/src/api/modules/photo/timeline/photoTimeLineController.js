@@ -219,6 +219,23 @@ class PhotoTimeLineController {
   }
 
   /**
+   * 切换不喜爱状态（与收藏互斥）
+   */
+  async toggleDislike(req, res) {
+    try {
+      const { file_hash } = req.body;
+      if (!file_hash) {
+        return ResponseUtil.error(req, res, 'common.PARAM_ERROR');
+      }
+      const result = await photoTimeLineService.toggleDislike(req.user, file_hash);
+      return ResponseUtil.success(req, res, result, 'common.SUCCESS', 200);
+    } catch (error) {
+      Logger.error('toggleDislike error:', error);
+      return ResponseUtil.error(req, res, error.message || 'common.ERROR', 500);
+    }
+  }
+
+  /**
    * 批量将照片放入回收站
    */
   async batchTrash(req, res) {

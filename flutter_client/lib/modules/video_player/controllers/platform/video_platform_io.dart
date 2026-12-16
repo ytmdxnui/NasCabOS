@@ -6,6 +6,7 @@ import 'package:fvp/fvp.dart' as fvp_lib;
 import 'package:fvp/fvp.dart';
 import '../../../../core/api/api_controller.dart';
 import '../../../../utils/local_web_asset_server.dart';
+import '../../cache/video_range_memory_cache.dart';
 
 export 'package:window_manager/window_manager.dart';
 
@@ -14,7 +15,7 @@ final Map<String, void Function()> _ioP2pVideoInitCancels = {};
 
 bool _isFvpProxyCacheAllowedExt(String ext) {
   final e = ext.toLowerCase().trim();
-  return e == '.mp4' || e == '.mov' ;
+  return e == '.mp4' || e == '.mov';
 }
 
 String _extHintFromRawFileUrl(String url) {
@@ -35,7 +36,6 @@ String _mediaExtHintFromPlaybackUrl(String url) {
   }
   return _lowerExtFromSource(url);
 }
-
 
 bool audioTracksContainProblematicAndroidHardwareCodec(
   List<Map<String, dynamic>> audioTracks,
@@ -126,12 +126,38 @@ bool androidMedia3SourceNeedsFvpEngine({
 /// Media3 等原生内核：始终使用服务端原始 URL，不走 [LocalWebAssetServer]。
 String resolveDirectPlaybackUrl(String url) => url.trim();
 
+/// 已经指向本地环回代理的 URL 不再二次代理，否则会重复占用 video 引用计数。
+bool isLocalProxyPlaybackUrl(String url) {
+  final u = Uri.tryParse(url.trim());
+  if (u == null) return false;
+  return u.host == '127.0.0.1' || u.host == 'localhost';
+}
+
+/// 随机刷专用：把原画 rawFile URL 改走本地代理，启用多会话 Range 缓存。
+/// 普通播放仍走原来的直连/P2P 透传路径，避免影响既有行为。
+Future<String> resolveFeedCachePlaybackUrl(String url) async {
+  final raw = resolveDirectPlaybackUrl(url);
+  if (!raw.startsWith('http') || isLocalProxyPlaybackUrl(raw)) return raw;
+  final remote = Uri.parse(raw);
+  if (!isVideoRawFilePath(remote.path)) return raw;
+  final api = ApiController.instance;
+  if (api.isP2pMode && raw.startsWith(ApiController.p2pBaseUrl)) {
+    final base = await LocalWebAssetServer.instance.acquire();
+    return base
+        .replace(path: remote.path, query: upstreamQueryForProxy(remote))
+        .toString();
+  }
+  // 随机刷控制器在会话开始时已持有 acquireForVideo() 引用，这里只确保服务已启动。
+  final base = await LocalWebAssetServer.instance.acquire();
+  return base.replace(path: remote.path, query: remote.query).toString();
+}
+
 /// 原生内核（Media3）在 P2P 模式下仅走本地 HTTP 透传代理，不使用 Range 内存缓存。
 Future<({String url, bool holdVideoLocalProxy})> resolveP2pProxyForNative(
   String url,
 ) async {
   final raw = resolveDirectPlaybackUrl(url);
-  if (!raw.startsWith('http')) {
+  if (!raw.startsWith('http') || isLocalProxyPlaybackUrl(raw)) {
     return (url: raw, holdVideoLocalProxy: false);
   }
   final api = ApiController.instance;
@@ -173,7 +199,7 @@ Future<String> resolveProxiedPlaybackUrlForFvp(
   String url, {
   String? requestKey,
 }) async {
-  if (!url.startsWith('http')) {
+  if (!url.startsWith('http') || isLocalProxyPlaybackUrl(url)) {
     return url;
   }
   final api = ApiController.instance;
@@ -210,7 +236,9 @@ Future<String> resolveProxiedPlaybackUrlForFvp(
     }
     if (remote.path.isNotEmpty) {
       final localBase = await LocalWebAssetServer.instance.acquireForVideo();
-      return localBase.replace(path: remote.path, query: remote.query).toString();
+      return localBase
+          .replace(path: remote.path, query: remote.query)
+          .toString();
     }
   }
   return raw;
@@ -254,7 +282,8 @@ bool isHighBitDepthVideoStream(Map<String, dynamic> videoStream) {
     return true;
   }
   // avc1.6E = H.264 High 10（手机硬解常报 NO_EXCEEDS_CAPABILITIES）
-  final codecTag = (videoStream['codec_tag_string']?.toString() ?? '').toLowerCase();
+  final codecTag = (videoStream['codec_tag_string']?.toString() ?? '')
+      .toLowerCase();
   if (RegExp(r'avc1\.6e').hasMatch(codecTag)) return true;
   return false;
 }
@@ -304,8 +333,7 @@ void registerFvp({List<String>? videoDecoders}) {
       'subtitleFontFile': 'assets/subfont.ttf',
     };
     if (Platform.isWindows) {
-      options['video.decoders'] =
-          videoDecoders ?? windowsHardwareVideoDecoders;
+      options['video.decoders'] = videoDecoders ?? windowsHardwareVideoDecoders;
     } else if (Platform.isMacOS) {
       options['video.decoders'] = ['VT', 'hap', 'FFmpeg', 'dav1d'];
     }

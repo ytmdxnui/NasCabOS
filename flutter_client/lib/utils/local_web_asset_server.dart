@@ -15,7 +15,9 @@ import 'package:http/http.dart' as http;
 const String nascabNoRangeCacheQueryKey = 'nascabNoRangeCache';
 
 bool isNascabNoRangeCacheRequest(Uri uri) {
-  final v = uri.queryParameters[nascabNoRangeCacheQueryKey]?.trim().toLowerCase();
+  final v = uri.queryParameters[nascabNoRangeCacheQueryKey]
+      ?.trim()
+      .toLowerCase();
   return v == '1' || v == 'true';
 }
 
@@ -172,6 +174,93 @@ class LocalWebAssetServer {
     if (_videoRefCount > 0) _videoRefCount -= 1;
     _log('video release ref=$_videoRefCount');
     await _maybeStop();
+  }
+
+  /// 预取原画文件开头 [bytes] 字节到 Range 缓存（随机刷前 10 秒用）。
+  ///
+  /// 走本地代理自身的 /api/videoPlayer/rawFile 处理链，因此字节会由
+  /// [VideoRangeCacheManager] 正常入库；正式播放时同一 session key 直接命中，
+  /// 片尾缺口仍由缓存层按需补齐。Web 端没有本地代理，静默跳过。
+  Future<void> prefetchVideoRawPrefix(
+    Uri remoteUri,
+    int bytes, {
+    int? fileSizeBytes,
+  }) async {
+    if (kIsWeb || bytes <= 0) return;
+    if (!isVideoRawFilePath(remoteUri.path)) return;
+
+    final base = await acquireForVideo();
+    final client = http.Client();
+    try {
+      final localUri = base.replace(
+        path: remoteUri.path,
+        query: upstreamQueryForProxy(remoteUri),
+      );
+      // 已缓存的前缀直接跳过，避免每次切条都把前几条重新从缓存读一遍浪费 CPU。
+      final sessionKey = buildVideoRangeSessionKey(
+        localUri,
+        ApiController.instance.baseUrl,
+      );
+      if (fileSizeBytes != null && fileSizeBytes > 0) {
+        VideoRangeCacheManager.instance.resetSession(
+          sessionKey,
+          fileSizeBytes: fileSizeBytes,
+          mediaPath: remoteUri.queryParameters['path'] ?? '',
+        );
+      }
+      var fetched = VideoRangeCacheManager.instance
+          .cachedPrefixBytesForSession(sessionKey, maxBytes: bytes);
+      // 缓存层单次上游 Range 最多 4MB，所以按块预取，否则大码率视频只能缓存第一块。
+      const chunkBytes = 4 * 1024 * 1024;
+      while (fetched < bytes) {
+        final length = bytes - fetched < chunkBytes
+            ? bytes - fetched
+            : chunkBytes;
+        final end = fetched + length - 1;
+        final req = http.Request('GET', localUri)
+          ..headers['Range'] = 'bytes=$fetched-$end'
+          ..headers['Accept-Encoding'] = 'identity';
+        final res = await client.send(req).timeout(const Duration(seconds: 25));
+        // 必须把响应流读干净：缓存是在本地代理写响应时同步 ingest 的。
+        final received = await res.stream
+            .fold<int>(0, (sum, chunk) => sum + chunk.length)
+            .timeout(const Duration(seconds: 25));
+        if (res.statusCode != HttpStatus.partialContent &&
+            res.statusCode != HttpStatus.ok) {
+          _log('prefetch prefix failed status=${res.statusCode} at=$fetched');
+          break;
+        }
+        if (received <= 0) break;
+        fetched += received;
+      }
+      // MP4 常见 moov 在文件尾部：顺带预热尾部区间，避免起播时再往返 NAS 取元数据。
+      final totalSize = fileSizeBytes ?? 0;
+      if (totalSize > bytes + 64 * 1024) {
+        var tailBytes = 1024 * 1024;
+        if (tailBytes > totalSize) tailBytes = totalSize;
+        final tailStart = totalSize - tailBytes;
+        final tailEnd = totalSize - 1;
+        final tailCached = VideoRangeCacheManager.instance
+            .isRangeCachedForSession(sessionKey, tailStart, tailEnd);
+        if (!tailCached) {
+          final req = http.Request('GET', localUri)
+            ..headers['Range'] = 'bytes=$tailStart-$tailEnd'
+            ..headers['Accept-Encoding'] = 'identity';
+          final res = await client.send(req).timeout(
+            const Duration(seconds: 25),
+          );
+          await res.stream
+              .fold<int>(0, (sum, chunk) => sum + chunk.length)
+              .timeout(const Duration(seconds: 25));
+        }
+      }
+      _log('prefetch prefix path=${remoteUri.path} bytes=$fetched');
+    } catch (e) {
+      _log('prefetch prefix error=$e');
+    } finally {
+      client.close();
+      await releaseForVideo();
+    }
   }
 
   Future<void> _maybeStop() async {
@@ -434,18 +523,19 @@ class LocalWebAssetServer {
       return await VideoRangeCacheManager.instance.handleRawFileRequest(
         clientReq: clientReq,
         baseUrl: base,
-        fetcher: ({
-          required String method,
-          required Map<String, String> clientHeaders,
-          required String? rangeHeader,
-        }) {
-          return _fetchUpstreamForRawFile(
-            clientReq,
-            method: method,
-            clientHeaders: clientHeaders,
-            rangeHeader: rangeHeader,
-          );
-        },
+        fetcher:
+            ({
+              required String method,
+              required Map<String, String> clientHeaders,
+              required String? rangeHeader,
+            }) {
+              return _fetchUpstreamForRawFile(
+                clientReq,
+                method: method,
+                clientHeaders: clientHeaders,
+                rangeHeader: rangeHeader,
+              );
+            },
       );
     } catch (e) {
       _log('rawFile cache failed: $e');

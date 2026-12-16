@@ -87,11 +87,12 @@ class _UpstreamFetchPlan {
   });
 }
 
-typedef UpstreamRangeFetcher = Future<UpstreamRangeResponse> Function({
-  required String method,
-  required Map<String, String> clientHeaders,
-  required String? rangeHeader,
-});
+typedef UpstreamRangeFetcher =
+    Future<UpstreamRangeResponse> Function({
+      required String method,
+      required Map<String, String> clientHeaders,
+      required String? rangeHeader,
+    });
 
 bool isVideoRawFilePath(String path) {
   return path == '/api/videoPlayer/rawFile' || path == '/api/file/rawFile';
@@ -161,6 +162,7 @@ class VideoRangeMemoryCache {
   int _upstreamFetches = 0;
   int _activeUpstream = 0;
   final List<Completer<void>> _upstreamWaiters = [];
+
   /// 与 NAS 对齐后的上游 Range（如 bytes=432013312-436061311）去重，避免重叠 FVP 请求重复拉取。
   final Map<String, Future<void>> _upstreamRangeInflight = {};
   final Map<String, Future<void>> _exactRangeInflight = {};
@@ -267,8 +269,10 @@ class VideoRangeMemoryCache {
   }
 
   static int? _parseContentRangeTotal(String value) {
-    final m = RegExp(r'bytes\s+\d+-\d+/(\d+|\*)', caseSensitive: false)
-        .firstMatch(value.trim());
+    final m = RegExp(
+      r'bytes\s+\d+-\d+/(\d+|\*)',
+      caseSensitive: false,
+    ).firstMatch(value.trim());
     if (m == null) return null;
     final g = m.group(1);
     if (g == null || g == '*') return null;
@@ -290,21 +294,14 @@ class VideoRangeMemoryCache {
       if (suffix == null || suffix <= 0) return null;
       if (fileSize == null || fileSize <= 0) return null;
       final start = fileSize - suffix;
-      return ParsedByteRange(
-        start: start < 0 ? 0 : start,
-        end: fileSize - 1,
-      );
+      return ParsedByteRange(start: start < 0 ? 0 : start, end: fileSize - 1);
     }
 
     final start = int.tryParse(left);
     if (start == null || start < 0) return null;
     if (right.isEmpty) {
       final end = fileSize != null && fileSize > 0 ? fileSize - 1 : null;
-      return ParsedByteRange(
-        start: start,
-        end: end,
-        openEnded: true,
-      );
+      return ParsedByteRange(start: start, end: end, openEnded: true);
     }
     final end = int.tryParse(right);
     if (end == null || end < start) return null;
@@ -355,7 +352,11 @@ class VideoRangeMemoryCache {
       final inBlock = pos % blockSize;
       final block = _blocks[blockIndex]!;
       final take = math.min(block.length - inBlock, length - written);
-      out.setRange(written, written + take, block.sublist(inBlock, inBlock + take));
+      out.setRange(
+        written,
+        written + take,
+        block.sublist(inBlock, inBlock + take),
+      );
       written += take;
       pos += take;
     }
@@ -428,8 +429,9 @@ class VideoRangeMemoryCache {
 
     final clientStart = parsed.start;
     final chunk = _maxUpstreamChunkForStart(clientStart);
-    final fileEnd =
-        _knownFileSize != null && _knownFileSize! > 0 ? _knownFileSize! - 1 : null;
+    final fileEnd = _knownFileSize != null && _knownFileSize! > 0
+        ? _knownFileSize! - 1
+        : null;
 
     // 本次响应只承诺最多 chunk 字节（开放 Range 不得扩到 EOF，否则 FVP/NAS 风暴 + 卡顿）
     int responseEnd;
@@ -671,10 +673,7 @@ class VideoRangeMemoryCache {
       mediaContentType,
     );
     clientReq.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-    clientReq.response.headers.set(
-      HttpHeaders.contentLengthHeader,
-      '$length',
-    );
+    clientReq.response.headers.set(HttpHeaders.contentLengthHeader, '$length');
     if (total != null && total > 0) {
       clientReq.response.headers.set(
         HttpHeaders.contentRangeHeader,
@@ -855,7 +854,8 @@ class VideoRangeMemoryCache {
       );
       updateFileSizeFromHeaders(res.headers);
 
-      if (res.status != HttpStatus.partialContent && res.status != HttpStatus.ok) {
+      if (res.status != HttpStatus.partialContent &&
+          res.status != HttpStatus.ok) {
         return false;
       }
 
@@ -979,7 +979,8 @@ class VideoRangeMemoryCache {
       }
     }
 
-    final upstreamKey = upstreamInflightKey ??
+    final upstreamKey =
+        upstreamInflightKey ??
         _upstreamInflightKey(plan, plan?.clientStart ?? 0) ??
         upstreamRange;
     Completer<void>? upstreamDone;
@@ -1005,7 +1006,8 @@ class VideoRangeMemoryCache {
       updateFileSizeFromHeaders(res.headers);
 
       if (plan != null &&
-          (res.status == HttpStatus.partialContent || res.status == HttpStatus.ok)) {
+          (res.status == HttpStatus.partialContent ||
+              res.status == HttpStatus.ok)) {
         final ct = res.headers[HttpHeaders.contentTypeHeader];
         _setClientRangeResponseHeaders(
           response: clientReq.response,
@@ -1014,13 +1016,14 @@ class VideoRangeMemoryCache {
           contentType: ct,
         );
 
-        final cachedEnd = cacheBeforeGapEnd ??
+        final cachedEnd =
+            cacheBeforeGapEnd ??
             (skipToClient > 0 &&
                     hasCachedByteAt(plan.clientStart) &&
                     cachedPrefixLength(plan.clientStart, plan.clientEnd) > 0
                 ? plan.clientStart +
-                    cachedPrefixLength(plan.clientStart, plan.clientEnd) -
-                    1
+                      cachedPrefixLength(plan.clientStart, plan.clientEnd) -
+                      1
                 : null);
         if (cachedEnd != null &&
             cachedEnd >= plan.clientStart &&
@@ -1110,18 +1113,51 @@ class VideoRangeMemoryCache {
 }
 
 /// 播放器 Range 缓存门面（单例）。
+///
+/// 随机刷需要「同时缓存 10 个视频的前 10 秒」，因此这里保留多个会话并按
+/// 最近使用（LRU）淘汰：第 11 个视频进来时，最久没被播放/预取的会话被清掉。
+/// 普通播放仍然只有一个活跃会话，行为与旧版一致。
 class VideoRangeCacheManager {
   VideoRangeCacheManager._();
 
   static final VideoRangeCacheManager instance = VideoRangeCacheManager._();
 
-  VideoRangeCacheOptions options = const VideoRangeCacheOptions();
-  VideoRangeMemoryCache? _session;
+  /// 随机刷缓存窗口：最多 10 个视频，超出后循环覆盖最旧的一个。
+  static const int maxSessions = 10;
 
-  VideoRangeMemoryCache? get session => _session;
+  VideoRangeCacheOptions options = const VideoRangeCacheOptions();
+
+  /// 仅随机刷开启多会话；普通播放保持旧行为（每次切源清掉上一条）。
+  bool keepMultipleSessions = false;
+
+  final LinkedHashMap<String, VideoRangeMemoryCache> _sessions =
+      LinkedHashMap();
+  String? _activeSessionKey;
+
+  VideoRangeMemoryCache? get session =>
+      _activeSessionKey == null ? null : _sessions[_activeSessionKey];
+
+  int get cachedSessionCount => _sessions.length;
+
+  bool hasSession(String sessionKey) => _sessions.containsKey(sessionKey);
 
   void updateOptions(VideoRangeCacheOptions value) {
     options = value;
+    // 已存在会话沿用创建时的 options，避免正在缓冲的 Range 计划中途变化。
+  }
+
+  void _touchSession(String key) {
+    final cached = _sessions.remove(key);
+    if (cached != null) _sessions[key] = cached;
+    _activeSessionKey = key;
+  }
+
+  void _evictSessionsIfNeeded() {
+    while (_sessions.length > maxSessions) {
+      final oldestKey = _sessions.keys.first;
+      _sessions.remove(oldestKey)?.clear();
+      if (_activeSessionKey == oldestKey) _activeSessionKey = null;
+    }
   }
 
   void resetSession(
@@ -1130,30 +1166,65 @@ class VideoRangeCacheManager {
     String? mediaPath,
   }) {
     final contentType = videoContentTypeFromMediaPath(mediaPath ?? '');
-    if (_session?.sessionKey == sessionKey) {
-      _session!.bindFileSize(fileSizeBytes);
+    final existing = _sessions[sessionKey];
+    if (existing != null) {
+      existing.bindFileSize(fileSizeBytes);
+      _touchSession(sessionKey);
       return;
     }
-    _session?.clear();
-    _session = VideoRangeMemoryCache(
+    if (!keepMultipleSessions && _sessions.isNotEmpty) {
+      for (final cached in _sessions.values) {
+        cached.clear();
+      }
+      _sessions.clear();
+    }
+    final created = VideoRangeMemoryCache(
       sessionKey: sessionKey,
       options: options,
       mediaContentType: contentType,
     );
-    _session!.bindFileSize(fileSizeBytes);
+    created.bindFileSize(fileSizeBytes);
+    _sessions[sessionKey] = created;
+    _touchSession(sessionKey);
+    _evictSessionsIfNeeded();
     if (kDebugMode) {
       debugPrint(
-        '[VideoRangeCache] session=$sessionKey fileSize=$fileSizeBytes',
+        '[VideoRangeCache] session=$sessionKey fileSize=$fileSizeBytes '
+        'sessions=${_sessions.length}',
       );
     }
   }
 
+  /// 清掉全部会话：退出播放器、或非随机刷切源时使用。
   void clear() {
-    _session = null;
+    for (final cached in _sessions.values) {
+      cached.clear();
+    }
+    _sessions.clear();
+    _activeSessionKey = null;
     if (kDebugMode) {
       debugPrint('[VideoRangeCache] cleared');
     }
   }
+
+  /// 某会话从 0 开始已连续缓存的字节数（上限 [maxBytes]），用于预取时跳过重复拉取。
+  int cachedPrefixBytesForSession(String sessionKey, {required int maxBytes}) {
+    if (maxBytes <= 0) return 0;
+    final session = _sessions[sessionKey];
+    if (session == null) return 0;
+    return session.cachedPrefixLength(0, maxBytes - 1);
+  }
+
+  /// 某会话是否已完整缓存 [start..end]（用于避免重复预取文件尾部 moov 区域）。
+  bool isRangeCachedForSession(String sessionKey, int start, int end) {
+    if (start < 0 || end < start) return false;
+    final session = _sessions[sessionKey];
+    if (session == null) return false;
+    return session.isRangeFullyCached(start, end);
+  }
+
+  /// 只保留最近 [maxSessions] 个会话之外的缓存时调用（当前未开放外部裁剪）。
+  void trimSessions() => _evictSessionsIfNeeded();
 
   /// 处理 rawFile 请求；返回 true 表示已写响应（含透传+写入缓存）。
   Future<bool> handleRawFileRequest({
@@ -1165,11 +1236,14 @@ class VideoRangeCacheManager {
     if (!isVideoRawFilePath(clientReq.uri.path)) return false;
 
     final sessionKey = buildVideoRangeSessionKey(clientReq.uri, baseUrl);
-    if (_session == null || _session!.sessionKey != sessionKey) {
+    if (!_sessions.containsKey(sessionKey)) {
       resetSession(sessionKey);
+    } else {
+      _touchSession(sessionKey);
     }
 
-    return _session!.tryServeRangeRequest(
+    final selected = _sessions[sessionKey]!;
+    return selected.tryServeRangeRequest(
       clientReq: clientReq,
       fetcher: fetcher,
     );

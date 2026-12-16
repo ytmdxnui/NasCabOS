@@ -436,13 +436,19 @@ class PhotoTimeLineService {
 
     const selectFields = indexFields.map(f => `photo_index.${f}`);
 
+    // 不喜爱状态（与收藏互斥），供播放器在照片来源播放视频时展示/切换
+    query.leftJoin('photo_dislike as pd', function () {
+      this.on('photo_index.file_hash', '=', 'pd.file_hash').andOnVal('pd.uid', '=', uid);
+    });
+    const isDislikedExpr = knex.raw('CASE WHEN pd.id IS NOT NULL THEN 1 ELSE 0 END as is_disliked');
+
     if (params.list_type === 'favorite') {
-      query.select([...selectFields, knex.raw('1 as is_favorite')]);
+      query.select([...selectFields, knex.raw('1 as is_favorite'), isDislikedExpr]);
     } else {
       query.leftJoin('photo_favorite', function () {
         this.on('photo_index.file_hash', '=', 'photo_favorite.file_hash').andOnVal('photo_favorite.uid', '=', uid);
       });
-      query.select([...selectFields, knex.raw('CASE WHEN photo_favorite.id IS NOT NULL THEN 1 ELSE 0 END as is_favorite')]);
+      query.select([...selectFields, knex.raw('CASE WHEN photo_favorite.id IS NOT NULL THEN 1 ELSE 0 END as is_favorite'), isDislikedExpr]);
     }
     const list = await query;
     console.log(query.toString());
@@ -573,6 +579,15 @@ class PhotoTimeLineService {
    */
   async toggleFavorite(user, file_hash) {
     return this.favoriteOps.toggleFavorite(user, file_hash);
+  }
+
+  /**
+   * 切换照片不喜爱状态（与收藏互斥）
+   * @param {Object} user 用户
+   * @param {string} file_hash 文件哈希
+   */
+  async toggleDislike(user, file_hash) {
+    return this.favoriteOps.toggleDislike(user, file_hash);
   }
 
   /**

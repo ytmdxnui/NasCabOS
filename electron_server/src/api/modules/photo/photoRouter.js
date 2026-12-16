@@ -61,6 +61,8 @@ router.post('/properties/get', authenticateJWT, requirePermission(['view'], { fr
 // Favorite
 router.post('/favorite/toggle', authenticateJWT, photoTimeLineController.toggleFavorite);
 router.post('/favorite/batch', authenticateJWT, photoTimeLineController.batchFavorite);
+// Dislike（与收藏互斥，供视频播放器双击/按钮标记）
+router.post('/dislike/toggle', authenticateJWT, photoTimeLineController.toggleDislike);
 // 获取相册下载的所需信息
 router.post('/download/info', authenticateJWT, photoAlbumController.getDownloadInfo);
 

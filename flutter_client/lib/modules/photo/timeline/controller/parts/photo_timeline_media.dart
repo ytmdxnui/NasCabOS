@@ -24,6 +24,10 @@ extension PhotoTimelineControllerMedia on PhotoTimelineController {
               'type': 'video',
               'path': e.fullpath,
               'name': e.filename,
+              // 照片时间线的视频不在影音索引里：用照片哈希走照片收藏/不喜爱接口
+              'photoFileHash': e.fileHash,
+              'isFavorite': e.isFavorite,
+              'isDisliked': e.isDisliked,
             },
           )
           .toList();

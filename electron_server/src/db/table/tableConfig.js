@@ -318,5 +318,7 @@ tableConfigInstance.KEY_APP_ACCESS_SCOPE_DIRS = 'appAccessScopeDirs';
 tableConfigInstance.KEY_APP_TERMINAL_ENABLED = 'appTerminalEnabled';
 tableConfigInstance.KEY_TRANSMISSION_CONFIG = 'transmissionConfig';
 tableConfigInstance.KEY_TRANSMISSION_TORRENT_PATHS = 'transmissionTorrentPaths';
+// 多标签短视频 App：每个用户的「标签 -> 多个文件夹」配置
+tableConfigInstance.KEY_SHORT_VIDEO_TAGS = 'shortVideoTags';
 // 导出单例实例
 module.exports = tableConfigInstance;

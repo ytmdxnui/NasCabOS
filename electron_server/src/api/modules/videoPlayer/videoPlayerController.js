@@ -494,6 +494,7 @@ class VideoPlayerController {
       const info = await videoPlayerService.getVideoInfo(req.dbVideo, filePath, {
         uid: req.user && req.user.id ? req.user.id : undefined,
         ignoreFindSub: req.query && req.query.ignoreFindSub != null ? req.query.ignoreFindSub : undefined,
+        dbPhoto: req.dbPhoto,
       });
       console.log('获取视频信息', info);
       // Get user preference if user is logged in

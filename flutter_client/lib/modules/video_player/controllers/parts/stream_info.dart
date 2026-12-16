@@ -25,8 +25,7 @@ extension PlayerStreamInfo on PlayerController {
     // 去重：如果已存在同路径的外挂字幕，不重复添加
     final exists = _rawSubtitleTracks.any(
       (e) =>
-          e['isExternal'] == true &&
-          (e['path']?.toString().trim() ?? '') == p,
+          e['isExternal'] == true && (e['path']?.toString().trim() ?? '') == p,
     );
     if (!exists) {
       final label = name;
@@ -50,9 +49,7 @@ extension PlayerStreamInfo on PlayerController {
     setSubtitleTrack(name, force: true);
   }
 
-  Future<void> deleteExternalSubtitle({
-    required String subtitlePath,
-  }) async {
+  Future<void> deleteExternalSubtitle({required String subtitlePath}) async {
     final videoPath = currentSourcePathForInfo();
     if (videoPath.isEmpty) return;
     final sub = subtitlePath.trim();
@@ -61,24 +58,25 @@ extension PlayerStreamInfo on PlayerController {
     // Find the external track entry before any mutation (needed for correct switching logic)
     final Map<String, dynamic>? extTrack = (() {
       for (final e in _rawSubtitleTracks) {
-        if (e['isExternal'] == true && (e['path']?.toString().trim() ?? '') == sub) {
+        if (e['isExternal'] == true &&
+            (e['path']?.toString().trim() ?? '') == sub) {
           return e;
         }
       }
       return null;
     })();
-    final extLabel = extTrack != null ? extTrack['label']?.toString().trim() ?? '' : '';
-    final deletingSelected = extLabel.isNotEmpty && currentSubtitleTrack.value == extLabel;
+    final extLabel = extTrack != null
+        ? extTrack['label']?.toString().trim() ?? ''
+        : '';
+    final deletingSelected =
+        extLabel.isNotEmpty && currentSubtitleTrack.value == extLabel;
 
     final baseUrl = ApiController.instance.baseUrl.trim();
     final token = ApiController.instance.accessToken;
     try {
       final res = await HttpUtil.post(
         '$baseUrl/api/videoPlayer/deleteExternalSubtitle',
-        body: {
-          'filePath': videoPath,
-          'subtitlePath': sub,
-        },
+        body: {'filePath': videoPath, 'subtitlePath': sub},
         headers: token != null ? {'Authorization': 'Bearer $token'} : null,
       );
       if (!res.isOk) {
@@ -95,7 +93,9 @@ extension PlayerStreamInfo on PlayerController {
 
       // Local remove
       _rawSubtitleTracks.removeWhere(
-        (e) => e['isExternal'] == true && (e['path']?.toString().trim() ?? '') == sub,
+        (e) =>
+            e['isExternal'] == true &&
+            (e['path']?.toString().trim() ?? '') == sub,
       );
       subtitleTracks.removeWhere((label) {
         final found = _rawSubtitleTracks.any((e) => e['label'] == label);
@@ -108,30 +108,110 @@ extension PlayerStreamInfo on PlayerController {
     }
   }
 
+  /// 把视频信息接口返回的 mark 目标回填到当前播放项，让照片、文件等任意位置的
+  /// 视频播放也能使用喜爱/不喜爱标记（列表项已有标记目标时不覆盖）。
+  void _applyMarkInfoFromStreamInfo(
+    Map<String, dynamic> body,
+    String filePath,
+  ) {
+    final markRaw = body['mark'];
+    if (markRaw is! Map) return;
+    final mark = markRaw.cast<String, dynamic>();
+    final idx = currentIndex.value;
+    if (idx < 0 || idx >= playlist.length) return;
+    final item = playlist[idx];
+    if ((item['path']?.toString() ?? '').trim() != filePath.trim()) return;
+
+    final type = mark['type']?.toString() ?? '';
+    final hasPhotoTarget = (item['photoFileHash']?.toString() ?? '')
+        .trim()
+        .isNotEmpty;
+    if (type == 'video' && !hasPhotoTarget) {
+      final id = int.tryParse((mark['indexId'] ?? '').toString()) ?? 0;
+      final existing = int.tryParse((item['indexId'] ?? '0').toString()) ?? 0;
+      if (id > 0 && existing <= 0) item['indexId'] = id;
+    } else if (type == 'photo') {
+      final fh = (mark['fileHash']?.toString() ?? '').trim();
+      if (fh.isNotEmpty && !hasPhotoTarget) {
+        item['photoFileHash'] = fh;
+      }
+    }
+    if (item['isFavorite'] == null) {
+      item['isFavorite'] = mark['isFavorite'] == true;
+    }
+    if (item['isDisliked'] == null) {
+      item['isDisliked'] = mark['isDisliked'] == true;
+    }
+    syncCurrentMarkState();
+  }
+
+  String _streamInfoCacheKey(String filePath, String internalPath) =>
+      '${ignoreFindSub == 0 ? 0 : 1}|${filePath.trim()}|${internalPath.trim()}';
+
+  /// 拉取并缓存视频流信息原始 body；同一路径并发请求会复用同一个 Future。
+  Future<Map<String, dynamic>?> _loadStreamInfoBody(
+    String filePath,
+    String internalPath,
+  ) async {
+    final key = _streamInfoCacheKey(filePath, internalPath);
+    final cached = _streamInfoCache[key];
+    if (cached != null) return cached;
+    final inflight = _streamInfoInflight[key];
+    if (inflight != null) return inflight;
+    final future = () async {
+      final baseUrl = ApiController.instance.baseUrl;
+      final token = ApiController.instance.accessToken;
+      try {
+        var url =
+            '$baseUrl/api/videoPlayer/info?filePath=${Uri.encodeComponent(filePath)}&ignoreFindSub=${ignoreFindSub == 0 ? 0 : 1}';
+        if (internalPath.isNotEmpty) {
+          url += '&internalPath=${Uri.encodeComponent(internalPath)}';
+        }
+        final res = await HttpUtil.get(
+          url,
+          headers: token != null ? {'Authorization': 'Bearer $token'} : null,
+        );
+        if (!res.isOk) return null;
+        final data = res.json;
+        if (data == null) return null;
+        final payload = data['data'];
+        if (payload is! Map) return null;
+        final body = payload.cast<String, dynamic>();
+        _streamInfoCache[key] = body;
+        // 长时间随机刷时限制缓存条数，避免占内存
+        if (_streamInfoCache.length > 24) {
+          _streamInfoCache.remove(_streamInfoCache.keys.first);
+        }
+        return body;
+      } catch (_) {
+        return null;
+      } finally {
+        _streamInfoInflight.remove(key);
+      }
+    }();
+    _streamInfoInflight[key] = future;
+    return future;
+  }
+
+  /// 预热某条的流信息（上下滑目标 / 随机刷后续条），切条时可直接命中缓存。
+  Future<void> _prefetchStreamInfoForItem(Map<String, dynamic> item) async {
+    if (kIsWeb) return;
+    final filePath = item['path']?.toString() ?? '';
+    if (filePath.trim().isEmpty || _isHttpUrl(filePath)) return;
+    final internalPath = item['internalPath']?.toString().trim() ?? '';
+    await _loadStreamInfoBody(filePath, internalPath);
+  }
+
   Future<void> _fetchStreamInfo(Map<String, dynamic> fileInfo) async {
     final filePath = fileInfo['path']?.toString() ?? '';
     final internalPath = fileInfo['internalPath']?.toString().trim() ?? '';
     final p = filePath.trim().toLowerCase();
     if (p.startsWith('http://') || p.startsWith('https://')) return;
-    final baseUrl = ApiController.instance.baseUrl;
-    final token = ApiController.instance.accessToken;
+    final body = await _loadStreamInfoBody(filePath, internalPath);
+    if (body == null) return;
     try {
-      var url =
-          '$baseUrl/api/videoPlayer/info?filePath=${Uri.encodeComponent(filePath)}&ignoreFindSub=${ignoreFindSub == 0 ? 0 : 1}';
-      if (internalPath.isNotEmpty) {
-        url += '&internalPath=${Uri.encodeComponent(internalPath)}';
-      }
-      final res = await HttpUtil.get(
-        url,
-        headers: token != null ? {'Authorization': 'Bearer $token'} : null,
-      );
-      if (!res.isOk) return;
-
-      final data = res.json;
-      if (data == null) return;
-      final payload = data['data'];
-      if (payload is! Map) return;
-      final body = payload.cast<String, dynamic>();
+      // 任意来源播放：服务端按文件哈希/路径解析出的喜爱/不喜爱标记目标与状态
+      _applyMarkInfoFromStreamInfo(body, filePath);
 
       final streams = (body['streams'] as List).cast<Map<String, dynamic>>();
 
@@ -196,7 +276,7 @@ extension PlayerStreamInfo on PlayerController {
           subtitleOrder++;
         }
       }
-    
+
       if (body['externalSubtitles'] != null) {
         final extSubs = (body['externalSubtitles'] as List)
             .cast<Map<String, dynamic>>();
@@ -243,5 +323,4 @@ extension PlayerStreamInfo on PlayerController {
       return;
     }
   }
-
 }

@@ -498,12 +498,63 @@ class VideoPlayerService {
     }
     const indexRow = await db('video_index')
       .where({ file_hash: logicalFileHash, is_file: 1 })
-      .first('open_skip_start_sec', 'open_skip_end_sec')
+      .first('id', 'open_skip_start_sec', 'open_skip_end_sec')
       .catch(() => null);
     videoInfo.openSkip = {
       startSec: Math.max(0, Number(indexRow && indexRow.open_skip_start_sec) || 0),
       endSec: Math.max(0, Number(indexRow && indexRow.open_skip_end_sec) || 0),
     };
+
+    // 任意来源播放（照片、文件等）解析喜爱/不喜爱标记目标与当前用户状态，
+    // 客户端据此让播放器可以标记任意视频，而不局限于影音库/随机刷。
+    try {
+      const markUid = opts && opts.uid != null ? Number(opts.uid) || 0 : 0;
+      let mark = null;
+      let videoRowId = indexRow && indexRow.id ? Number(indexRow.id) || 0 : 0;
+      if (!videoRowId) {
+        const dir = path.dirname(logicalFilePath);
+        const name = path.basename(logicalFilePath);
+        const byPath = await db('video_index')
+          .where({ path: dir, filename: name, is_file: 1 })
+          .first('id')
+          .catch(() => null);
+        videoRowId = byPath && byPath.id ? Number(byPath.id) || 0 : 0;
+      }
+      if (videoRowId > 0) {
+        let isFavorite = false;
+        let isDisliked = false;
+        if (markUid > 0) {
+          const [fav, dis] = await Promise.all([
+            db('video_favorite').where({ uid: markUid, index_id: videoRowId }).first('id').catch(() => null),
+            db('video_dislike').where({ uid: markUid, index_id: videoRowId }).first('id').catch(() => null),
+          ]);
+          isFavorite = !!fav;
+          isDisliked = !!dis;
+        }
+        mark = { type: 'video', indexId: videoRowId, isFavorite, isDisliked };
+      } else if (opts && opts.dbPhoto && logicalFileHash) {
+        const pRow = await opts.dbPhoto('photo_index')
+          .where({ file_hash: logicalFileHash, is_file: 1 })
+          .first('file_hash')
+          .catch(() => null);
+        if (pRow && pRow.file_hash) {
+          let isFavorite = false;
+          let isDisliked = false;
+          if (markUid > 0) {
+            const [fav, dis] = await Promise.all([
+              opts.dbPhoto('photo_favorite').where({ uid: markUid, file_hash: pRow.file_hash }).first('id').catch(() => null),
+              opts.dbPhoto('photo_dislike').where({ uid: markUid, file_hash: pRow.file_hash }).first('id').catch(() => null),
+            ]);
+            isFavorite = !!fav;
+            isDisliked = !!dis;
+          }
+          mark = { type: 'photo', fileHash: String(pRow.file_hash), isFavorite, isDisliked };
+        }
+      }
+      if (mark) videoInfo.mark = mark;
+    } catch (e) {
+      Logger.warn('Failed to resolve player mark info', e);
+    }
     if (Array.isArray(source.playableFiles) && source.playableFiles.length > 0) {
       videoInfo.playableFiles = source.playableFiles;
     }

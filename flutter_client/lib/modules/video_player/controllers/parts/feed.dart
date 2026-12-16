@@ -2,6 +2,10 @@ part of '../video_player_controller.dart';
 
 /// 短视频式随机刷：列表末尾自动追加、播放次数上报
 extension PlayerFeed on PlayerController {
+  /// 当前是否可以在上下滑切条时热换源（复用同一个 Media3 PlatformView/ExoPlayer）。
+  bool get canHotSwapFeedSwitch =>
+      onLoadMore != null && _canMedia3HotSwap(false);
+
   /// 当前播放项对应的影音索引 id（非影音库来源时为 0）
   int get currentIndexId {
     if (playlist.isEmpty) return 0;
@@ -79,6 +83,92 @@ extension PlayerFeed on PlayerController {
     _isFeedRandomStart = true;
   }
 
+  /// 随机刷缓存窗口：当前 + 后续 4 条，合计最多 5 条同时预取；
+  /// 缓存管理器本身只保留最近 10 个会话，超出即循环覆盖。
+  static const int _feedPrefetchAhead = 4;
+
+  /// 前 10 秒对应的字节数：优先用索引里的片长/文件大小估算平均码率；
+  /// 元数据缺失时给一个保守默认值，避免预取整部电影。
+  static const int _feedPrefixSeconds = 10;
+  static const int _feedPrefixMinBytes = 2 * 1024 * 1024;
+  static const int _feedPrefixMaxBytes = 32 * 1024 * 1024;
+  static const int _feedPrefixFallbackBytes = 8 * 1024 * 1024;
+
+  int feedPrefixBytesFor(Map<String, dynamic> item) {
+    final size = int.tryParse(item['fileSizeBytes']?.toString() ?? '') ?? 0;
+    final seconds =
+        int.tryParse(item['durationSeconds']?.toString() ?? '') ?? 0;
+    if (size <= 0 || seconds <= 0) return _feedPrefixFallbackBytes;
+    final estimated = (size / seconds * _feedPrefixSeconds).round();
+    return min(_feedPrefixMaxBytes, max(_feedPrefixMinBytes, estimated));
+  }
+
+  /// 空闲时预取随机刷列表里接下来几条的前 10 秒。
+  /// 只走本地代理的 rawFile 链，Web 端没有该能力，静默跳过。
+  ///
+  /// 预取顺序：当前条已经由播放器按需缓存，直接从下一条开始向后预热，
+  /// 这样用户立刻上滑时下一条最有可能已经就绪。
+  Future<void> _prefetchFeedPrefixes() async {
+    if (kIsWeb || isClosed || _isClosingPlayer) return;
+    if (onLoadMore == null || playlist.isEmpty) return;
+    final start = currentIndex.value.clamp(0, playlist.length - 1);
+    final end = min(start + _feedPrefetchAhead, playlist.length - 1);
+    for (var i = start + 1; i <= end; i++) {
+      if (isClosed || _isClosingPlayer || onLoadMore == null) break;
+      // 已经切到其他条：由新的预取窗口重新规划，避免继续拉旧窗口
+      if (currentIndex.value != start) break;
+      final item = playlist[i];
+      // 流信息与字节前缀并行预热：切条时无需再等 /info 往返
+      unawaited(_prefetchStreamInfoForItem(item));
+      await _prefetchFeedItem(item);
+    }
+  }
+
+  /// 用户开始上下划时立即预热目标条目的流信息与前缀字节，而不是等滑完再加载。
+  Future<void> prefetchFeedDirection({required bool toNext}) async {
+    if (kIsWeb || isClosed || _isClosingPlayer) return;
+    if (onLoadMore == null || playlist.isEmpty) return;
+    final idx = currentIndex.value + (toNext ? 1 : -1);
+    if (idx < 0 || idx >= playlist.length) return;
+    final item = playlist[idx];
+    unawaited(_prefetchStreamInfoForItem(item));
+    await _prefetchFeedItem(item);
+  }
+
+  /// 预取单条视频的前缀字节到 Range 缓存；按 path|internalPath 去重。
+  Future<void> _prefetchFeedItem(Map<String, dynamic> item) async {
+    if (kIsWeb) return;
+    final mediaPath = item['path']?.toString() ?? '';
+    if (_isHttpUrl(mediaPath)) return;
+    final key = '$mediaPath|${item['internalPath']?.toString().trim() ?? ''}';
+    if (!_feedPrefetchingKeys.add(key)) return;
+    try {
+      final bytes = feedPrefixBytesFor(item);
+      if (bytes <= 0) return;
+      final api = ApiController.instance;
+      final url = _buildOriginalVideoUrl(api, item, false, Duration.zero);
+      final uri = Uri.tryParse(url);
+      if (uri == null || !isVideoRawFilePath(uri.path)) return;
+      final lowerPath = mediaPath.toLowerCase();
+      final mayNeedTailMeta =
+          lowerPath.endsWith('.mp4') ||
+          lowerPath.endsWith('.mov') ||
+          lowerPath.endsWith('.m4v') ||
+          lowerPath.endsWith('.3gp');
+      final fileSize =
+          int.tryParse(item['fileSizeBytes']?.toString() ?? '') ?? 0;
+      await LocalWebAssetServer.instance.prefetchVideoRawPrefix(
+        uri,
+        bytes,
+        fileSizeBytes: mayNeedTailMeta && fileSize > 0 ? fileSize : null,
+      );
+    } catch (_) {
+      // 预取失败不应影响播放：正式请求仍会按需向 NAS 拉数据。
+    } finally {
+      _feedPrefetchingKeys.remove(key);
+    }
+  }
+
   /// 列表到达末尾时向服务端追加下一批；返回追加条数（0 表示没有更多）。
   Future<int> _appendMoreFromFeed() async {
     final loader = onLoadMore;
@@ -93,6 +183,7 @@ extension PlayerFeed on PlayerController {
         if (item.isEmpty) continue;
         playlist.add(item);
       }
+      if (playlist.length > before) unawaited(_prefetchFeedPrefixes());
       return playlist.length - before;
     } catch (_) {
       return 0;

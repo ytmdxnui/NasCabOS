@@ -17,6 +17,7 @@ import '../../monitor/monitor_view.dart';
 import '../../transfer/views/task_center_view.dart';
 import '../../photo/photo_main/view/photo_home_view.dart';
 import '../../video/video_main/view/video_main_view.dart';
+import '../../video_short_feed/view/short_video_feed_app_view.dart';
 import '../../book/book_main/view/book_main_view.dart';
 import '../../music/music_main/view/music_main_view.dart';
 import '../../fileShareServer/views/file_share_server_view.dart';
@@ -294,6 +295,8 @@ class PcHomeController extends GetxController {
         return (_) => const PhotoHomeView();
       case 'movie':
         return (_) => const VideoMainView();
+      case 'short_video':
+        return (_) => const ShortVideoFeedAppView();
       case 'book':
         return (_) => const BookMainView();
       case 'music':

@@ -13,10 +13,19 @@ class VideoFeedApiService extends BaseApiService {
     int limit = 20,
     List<int> excludeIds = const [],
     List<String> sourceList = const [],
+    List<String> folderPaths = const [],
+    String? orientation,
+    bool favoriteOnly = false,
   }) async {
     final body = <String, dynamic>{'limit': limit};
     if (excludeIds.isNotEmpty) body['exclude_ids'] = excludeIds;
     if (sourceList.isNotEmpty) body['source_list'] = sourceList;
+    if (folderPaths.isNotEmpty) body['folder_paths'] = folderPaths;
+    if (favoriteOnly) body['favorite_only'] = true;
+    if (orientation != null &&
+        (orientation == 'landscape' || orientation == 'portrait')) {
+      body['orientation'] = orientation;
+    }
 
     final res = await apiPost<Map<String, dynamic>>(
       '/api/video/feed',
@@ -72,8 +81,7 @@ class VideoFeedApiService extends BaseApiService {
         : (row['full_path'] ?? '').toString();
     if (path.trim().isEmpty || indexId <= 0) return null;
 
-    final name =
-        (row['nfo_name'] ?? '').toString().trim().isNotEmpty
+    final name = (row['nfo_name'] ?? '').toString().trim().isNotEmpty
         ? row['nfo_name'].toString()
         : (row['filename'] ?? '').toString();
 
@@ -85,6 +93,12 @@ class VideoFeedApiService extends BaseApiService {
       'isDisliked': row['is_disliked'] == true,
       'playCount': _asInt(row['play_count']),
       'mediaType': (row['media_type'] ?? '').toString(),
+      // 预取前 10 秒用：索引表里的片长（秒）与文件字节数，缺失时为 0。
+      'durationSeconds': _asInt(row['duration']),
+      'fileSizeBytes': _asInt(row['size']),
+      // 横竖切换按分辨率精准推送时使用（仅记录，不参与本地筛选）
+      'width': _asInt(row['width']),
+      'height': _asInt(row['height']),
     };
   }
 

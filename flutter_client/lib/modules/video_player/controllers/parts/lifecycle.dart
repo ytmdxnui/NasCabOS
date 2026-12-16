@@ -119,6 +119,7 @@ extension PlayerLifecycle on PlayerController {
     }
 
     WakelockPlus.enable();
+    unawaited(VideoDoubleTapSetting.instance.ensureLoaded());
     unawaited(loadLoopMode());
     unawaited(loadPlaybackEnginePreference());
     _autoSkipWorker = ever<Duration>(position, _handleAutoSkipPositionChanged);
@@ -156,8 +157,16 @@ extension PlayerLifecycle on PlayerController {
     if (isCtrlSpeedBoost.value) setCtrlSpeedBoost(false);
     _stopTranscoding();
     cancelVideoP2pFetches();
+    _streamInfoCache.clear();
+    _streamInfoInflight.clear();
+    _feedPrefetchingKeys.clear();
     if (!kIsWeb) {
       VideoRangeCacheManager.instance.clear();
+      VideoRangeCacheManager.instance.keepMultipleSessions = false;
+      if (_feedProxyRefHeld) {
+        _feedProxyRefHeld = false;
+        unawaited(LocalWebAssetServer.instance.releaseForVideo());
+      }
     }
     if (DeviceUtils.isWeb) {
       stopWebVideoElementNetworking();

@@ -40,10 +40,7 @@ extension PlayerScrub on PlayerController {
   ///
   /// 单次拖动最低 2 秒，短片不会因为比例太小而「拖了不动」。
   /// 时长未知时保留原来的固定速率（整屏宽 = 3 分钟），不静默失效。
-  void updateScrub({
-    required double deltaWidth,
-    required double screenWidth,
-  }) {
+  void updateScrub({required double deltaWidth, required double screenWidth}) {
     if (!isScrubbing) return;
     final width = screenWidth > 1 ? screenWidth : 1;
     final fraction = deltaWidth / width;
@@ -122,6 +119,7 @@ extension PlayerScrub on PlayerController {
   Future<void> playNextWithFeedAppend() async {
     if (currentIndex.value < playlist.length - 1) {
       playNext();
+      unawaited(_prefetchFeedPrefixes());
       return;
     }
     if (onLoadMore != null) {

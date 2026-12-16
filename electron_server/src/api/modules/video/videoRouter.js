@@ -7,6 +7,7 @@ const videoDetailController = require('./detail/detailController');
 const videoListController = require('./list/videoListController');
 const videoFavoriteController = require('./favorite/videoFavoriteController');
 const videoFeedController = require('./feed/videoFeedController');
+const shortVideoTagController = require('./shortVideo/shortVideoTagController');
 const videoDislikeController = require('./dislike/videoDislikeController');
 const videoCollectionController = require('./collection/videoCollectionController');
 const videoSmartAlbumController = require('./smartAlbum/videoSmartAlbumController');
@@ -57,6 +58,10 @@ router.post('/favorite/remove', authenticateJWT, videoFavoriteController.remove)
 // 短视频式随机推送：优先播放次数低者，排除「不喜爱」
 router.post('/feed', authenticateJWT, videoFeedController.getFeed);
 router.post('/feed/played', authenticateJWT, videoFeedController.reportPlayed);
+
+// 独立的多标签短视频 App：标签与文件夹配置（按用户隔离）
+router.post('/short_video/tags/get', authenticateJWT, shortVideoTagController.getTags);
+router.post('/short_video/tags/save', authenticateJWT, shortVideoTagController.saveTags);
 
 // 「不喜爱」标记（与「喜爱」互斥）与管理员统计/批量删除
 router.post('/dislike/add', authenticateJWT, videoDislikeController.add);

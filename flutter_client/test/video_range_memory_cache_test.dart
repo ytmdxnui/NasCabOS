@@ -72,6 +72,46 @@ void main() {
     });
   });
 
+  group('VideoRangeCacheManager sessions', () {
+    setUp(() {
+      final manager = VideoRangeCacheManager.instance;
+      manager.clear();
+      manager.keepMultipleSessions = true;
+    });
+
+    tearDown(() {
+      final manager = VideoRangeCacheManager.instance;
+      manager.clear();
+      manager.keepMultipleSessions = false;
+    });
+
+    test('keeps at most 10 sessions and evicts least recently used', () {
+      final manager = VideoRangeCacheManager.instance;
+      for (var i = 0; i < VideoRangeCacheManager.maxSessions; i++) {
+        manager.resetSession('key-$i');
+      }
+      expect(manager.cachedSessionCount, VideoRangeCacheManager.maxSessions);
+
+      // 最近使用过的 key-0 不应被淘汰，最旧的 key-1 才会。
+      manager.resetSession('key-0');
+      manager.resetSession('key-10');
+      expect(manager.cachedSessionCount, VideoRangeCacheManager.maxSessions);
+      expect(manager.hasSession('key-0'), isTrue);
+      expect(manager.hasSession('key-1'), isFalse);
+      expect(manager.hasSession('key-10'), isTrue);
+    });
+
+    test('normal playback keeps a single session', () {
+      final manager = VideoRangeCacheManager.instance;
+      manager.keepMultipleSessions = false;
+      manager.resetSession('a');
+      manager.resetSession('b');
+      expect(manager.cachedSessionCount, 1);
+      expect(manager.hasSession('a'), isFalse);
+      expect(manager.hasSession('b'), isTrue);
+    });
+  });
+
   group('session key', () {
     test('isVideoRawFilePath', () {
       expect(isVideoRawFilePath('/api/videoPlayer/rawFile'), isTrue);

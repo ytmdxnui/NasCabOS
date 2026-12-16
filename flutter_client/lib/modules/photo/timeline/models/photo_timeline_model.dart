@@ -35,6 +35,7 @@ class TimelinePhotoItem {
   final int duration;
   final String fileHash;
   final bool isFavorite;
+  final bool isDisliked;
   final String liveFilename;
   final String rawFilename;
   final String rawShowExt;
@@ -55,6 +56,7 @@ class TimelinePhotoItem {
     required this.duration,
     required this.fileHash,
     required this.isFavorite,
+    this.isDisliked = false,
     this.liveFilename = '',
     this.rawFilename = '',
     this.rawShowExt = '',
@@ -79,6 +81,7 @@ class TimelinePhotoItem {
           : 0,
       fileHash: json['file_hash'] ?? '',
       isFavorite: TimelineDateItem._asInt(json['is_favorite']) == 1,
+      isDisliked: TimelineDateItem._asInt(json['is_disliked']) == 1,
       liveFilename: json['live_filename'] ?? '',
       rawFilename: json['raw_filename'] ?? '',
       rawShowExt: json['raw_show_ext'] ?? '',
@@ -100,6 +103,7 @@ class TimelinePhotoItem {
     int? duration,
     String? fileHash,
     bool? isFavorite,
+    bool? isDisliked,
     String? liveFilename,
     String? rawFilename,
     String? rawShowExt,
@@ -119,6 +123,7 @@ class TimelinePhotoItem {
       duration: duration ?? this.duration,
       fileHash: fileHash ?? this.fileHash,
       isFavorite: isFavorite ?? this.isFavorite,
+      isDisliked: isDisliked ?? this.isDisliked,
       liveFilename: liveFilename ?? this.liveFilename,
       rawFilename: rawFilename ?? this.rawFilename,
       rawShowExt: rawShowExt ?? this.rawShowExt,

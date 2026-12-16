@@ -25,6 +25,49 @@ function _normalizePathList(input) {
   return raw.map(p => String(p || '').trim()).filter(Boolean);
 }
 
+function _normPath(p) {
+  return String(p || '')
+    .trim()
+    .replace(/\//g, path.sep)
+    .replace(/[\\/]+$/, '');
+}
+
+/**
+ * 随机刷的横竖屏方向：只接受 landscape / portrait，其余按「不过滤」处理。
+ * 这是可选参数，普通列表/其他调用方不会受影响。
+ */
+function _normalizeOrientation(input) {
+  const value = String(input || '')
+    .trim()
+    .toLowerCase();
+  return value === 'landscape' || value === 'portrait' ? value : '';
+}
+
+function _isSameOrInside(child, parent) {
+  const c = _normPath(child);
+  const q = _normPath(parent);
+  if (!c || !q) return false;
+  return c === q || c.startsWith(`${q}${path.sep}`);
+}
+
+/**
+ * 把用户显式选择的文件夹（标签源）与「用户有权限的有效媒体路径」求交集。
+ * 永远取两者中更窄的一层，避免越权读取；没有交集时返回空数组。
+ */
+function _resolveTagFolders(folderPaths, validPaths) {
+  const effective = [];
+  for (const folder of folderPaths) {
+    for (const vp of validPaths) {
+      if (_isSameOrInside(folder, vp)) {
+        effective.push(folder);
+      } else if (_isSameOrInside(vp, folder)) {
+        effective.push(vp);
+      }
+    }
+  }
+  return Array.from(new Set(effective));
+}
+
 class VideoFeedService {
   constructor(knexVideo) {
     this.knexVideo = knexVideo;
@@ -48,6 +91,16 @@ class VideoFeedService {
     const safeLimit = Math.min(MAX_LIMIT, Math.max(1, Number(params.limit ?? params.page_size ?? params.pageSize) || DEFAULT_LIMIT));
     const excludeIds = _normalizeIdList(params.exclude_ids ?? params.excludeIds);
     const sourceList = _normalizePathList(params.source_list ?? params.sourceList ?? params.paths);
+    const folderPaths = _normalizePathList(params.folder_paths ?? params.folderPaths);
+    const orientation = _normalizeOrientation(
+      params.orientation ?? params.screen_orientation ?? params.screenOrientation,
+    );
+    // 「喜爱」标签：只推当前用户已收藏（video_favorite）的视频。
+    const favoriteOnly =
+      params.favorite_only === true ||
+      params.favoriteOnly === true ||
+      params.favorite_only === 1 ||
+      params.favorite_only === '1';
 
     const sourceService = new VideoSourceService(knex);
     const validPaths = await sourceService.getValidPaths(user);
@@ -55,7 +108,15 @@ class VideoFeedService {
       return { items: [], has_more: false, reset_excludes: false };
     }
 
-    const finalPaths = sourceList.length > 0 ? validPaths.filter(p => sourceList.some(s => String(p).startsWith(s) || String(s).startsWith(p))) : validPaths;
+    let finalPaths;
+    if (folderPaths.length > 0) {
+      // 多标签短视频：只从用户为该标签配置的文件夹中推送，且不越过权限边界
+      finalPaths = _resolveTagFolders(folderPaths, validPaths);
+    } else if (sourceList.length > 0) {
+      finalPaths = validPaths.filter(p => sourceList.some(s => String(p).startsWith(s) || String(s).startsWith(p)));
+    } else {
+      finalPaths = validPaths;
+    }
     if (finalPaths.length === 0) {
       return { items: [], has_more: false, reset_excludes: false };
     }
@@ -67,7 +128,24 @@ class VideoFeedService {
         .whereNotExists(function () {
           this.select(1).from('video_dislike as d').whereRaw('d.index_id = v.id').andWhere('d.uid', uid);
         })
-        .modify(qb => applyVideoIndexPathPrefixFilter(qb, finalPaths));
+        .modify(qb => {
+          if (favoriteOnly) {
+            qb.whereExists(function () {
+              this.select(1)
+                .from('video_favorite as f')
+                .whereRaw('f.index_id = v.id')
+                .andWhere('f.uid', uid);
+            });
+          }
+          applyVideoIndexPathPrefixFilter(qb, finalPaths);
+          // 随机刷横竖屏精准推送：按索引里的真实分辨率比较宽高。
+          // 未传 orientation 时不做任何限制，保持原有随机刷行为。
+          if (orientation === 'landscape') {
+            qb.where('v.width', '>', knex.raw('v.height'));
+          } else if (orientation === 'portrait') {
+            qb.where('v.width', '<', knex.raw('v.height'));
+          }
+        });
 
     const countRow = await buildBase()
       .clearSelect()

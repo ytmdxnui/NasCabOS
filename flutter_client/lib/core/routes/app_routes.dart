@@ -13,6 +13,8 @@ import '../../modules/photo/timeline/view/app_photo_timeline_view.dart';
 import '../../modules/video/detail/view/video_detail_page.dart';
 import '../../modules/video_player/views/app_video_player_page.dart';
 import '../../modules/video_player/views/pc_video_player_view.dart';
+import '../../modules/video_player/views/app_components/app_video_feed_tab_bar.dart';
+import '../../modules/video_short_feed/view/short_video_feed_app_view.dart';
 import '../../modules/video/video_main/controller/video_main_controller.dart';
 import '../../modules/fileShareServer/views/file_share_server_view.dart';
 import '../../modules/fileMount/views/file_mount_view.dart';
@@ -47,6 +49,7 @@ class AppRoutes {
   static const String encryptedSpace = '/encrypted_space';
   static const String appUploadCenter = '/app_upload_center';
   static const String appPhotoBackup = '/app_photo_backup';
+  static const String shortVideoFeed = '/short_video_feed';
   static bool _videoPlayerOpening = false;
 
   static List<GetPage> getPages = [
@@ -94,6 +97,7 @@ class AppRoutes {
       },
     ),
     GetPage(name: appPhotoBackup, page: () => const AppPhotoBackupView()),
+    GetPage(name: shortVideoFeed, page: () => const ShortVideoFeedAppView()),
     GetPage(
       name: home,
       page: () {
@@ -113,6 +117,13 @@ class AppRoutes {
     int ignoreFindSub = 1,
     Transition? transition,
     Future<List<Map<String, dynamic>>> Function()? loadMore,
+    List<FeedTabItem>? feedTabs,
+    RxString? activeFeedTabId,
+    Future<List<Map<String, dynamic>>?> Function(String tagId)? onFeedTabTap,
+
+    /// 横竖切换：重新拉取匹配方向分辨率的视频并从第一条重播（仅随机刷传入）
+    Future<List<Map<String, dynamic>>?> Function(bool landscape)?
+    onFeedOrientationChanged,
   }) async {
     if (playlist.isEmpty) return;
     if (_videoPlayerOpening) return;
@@ -123,6 +134,11 @@ class AppRoutes {
         'initialIndex': initialIndex,
         'ignoreFindSub': ignoreFindSub,
         if (loadMore != null) 'loadMore': loadMore,
+        if (feedTabs != null) 'feedTabs': feedTabs,
+        if (activeFeedTabId != null) 'activeFeedTabId': activeFeedTabId,
+        if (onFeedTabTap != null) 'onFeedTabTap': onFeedTabTap,
+        if (onFeedOrientationChanged != null)
+          'onFeedOrientationChanged': onFeedOrientationChanged,
       };
       final t = transition ?? Transition.noTransition;
       if (DeviceUtils.isDesktop) {
@@ -131,6 +147,10 @@ class AppRoutes {
             playlist: playlist,
             initialIndex: initialIndex,
             loadMore: loadMore,
+            feedTabs: feedTabs,
+            activeFeedTabId: activeFeedTabId,
+            onFeedTabTap: onFeedTabTap,
+            onFeedOrientationChanged: onFeedOrientationChanged,
           ),
           transition: t,
           duration: Duration.zero,
@@ -143,6 +163,10 @@ class AppRoutes {
           playlist: playlist,
           initialIndex: initialIndex,
           loadMore: loadMore,
+          feedTabs: feedTabs,
+          activeFeedTabId: activeFeedTabId,
+          onFeedTabTap: onFeedTabTap,
+          onFeedOrientationChanged: onFeedOrientationChanged,
         ),
         transition: t,
         duration: Duration.zero,
@@ -182,6 +206,10 @@ class AppRoutes {
 
   static void toTerminal() {
     Get.toNamed(terminal);
+  }
+
+  static void toShortVideoFeed() {
+    Get.toNamed(shortVideoFeed);
   }
 
   static void toHome({Transition transition = Transition.leftToRight}) {

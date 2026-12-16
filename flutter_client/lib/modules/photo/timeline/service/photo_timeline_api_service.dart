@@ -306,6 +306,17 @@ class PhotoTimelineApiService extends BaseApiService {
     );
   }
 
+  /// 切换不喜爱状态（服务端保证与收藏互斥）
+  Future<ApiResponse<Map<String, dynamic>>> toggleDislike(
+    String fileHash,
+  ) async {
+    return apiPost<Map<String, dynamic>>(
+      '/api/photo/dislike/toggle',
+      body: {'file_hash': fileHash},
+      showLoading: false,
+    );
+  }
+
   /// 批量收藏/取消收藏
   Future<bool> batchFavorite(List<String> fileHashes, bool isFavorite) async {
     final res = await apiPost<void>(

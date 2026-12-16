@@ -17,7 +17,7 @@ class AppVideoSideActions extends StatelessWidget {
 
       // 控制条显示时略清晰、隐藏时更淡；整体比原来更透明
       final opacity = ctrl.showControls.value ? 0.72 : 0.3;
-      final showMark = !ctrl.isUrlSource.value && ctrl.currentIndexId > 0;
+      final showMark = ctrl.canMarkCurrent;
 
       return Align(
         // 抖音式右侧操作栏：靠右、垂直居中略偏下（不再贴底压住进度条）

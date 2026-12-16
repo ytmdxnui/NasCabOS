@@ -12,6 +12,7 @@ import '../../../core/api/api_controller.dart';
 import 'package:uuid/uuid.dart';
 import '../../../utils/dialog_util.dart';
 import '../../../utils/http_util.dart';
+import '../../../utils/local_web_asset_server.dart';
 import '../../../utils/toast_util.dart';
 import '../../../utils/device_utils.dart';
 import '../../../utils/user_agent_util.dart';
@@ -19,7 +20,9 @@ import '../../music/play_service/controller/music_play_service_controller.dart';
 import '../../video/favorite/service/video_favorite_api_service.dart';
 import '../../video/dislike/service/video_dislike_api_service.dart';
 import '../../video/feed/service/video_feed_api_service.dart';
+import '../../photo/timeline/service/photo_timeline_api_service.dart';
 import '../cache/video_range_memory_cache.dart';
+import '../settings/video_double_tap_setting.dart';
 import '../playback/playback_engine.dart';
 import '../playback/playback_engine_factory.dart';
 import '../playback/playback_engine_type.dart';
@@ -140,6 +143,18 @@ class PlayerController extends GetxController with WindowListener {
 
   /// 是否正在追加（避免连续上滑触发多次请求）
   bool isLoadingMore = false;
+
+  /// 随机刷期间持有的本地代理引用（退出或非随机刷时释放）。
+  bool _feedProxyRefHeld = false;
+
+  /// 正在预取前缀的播放项（按 path|internalPath 去重，重复触发不会重复请求）。
+  final Set<String> _feedPrefetchingKeys = <String>{};
+
+  /// 随机刷流信息缓存：上下滑切条时免去等待 /api/videoPlayer/info 往返。
+  final Map<String, Map<String, dynamic>> _streamInfoCache =
+      <String, Map<String, dynamic>>{};
+  final Map<String, Future<Map<String, dynamic>?>> _streamInfoInflight =
+      <String, Future<Map<String, dynamic>?>>{};
 
   /// 本播放会话已上报过播放次数的 indexId
   final Set<int> _reportedPlayedIndexIds = <int>{};
@@ -386,8 +401,26 @@ class PlayerController extends GetxController with WindowListener {
       ..addAll(list);
     onLoadMore = loadMore;
     isLoadingMore = false;
+
+    // 随机刷启用多会话缓存（最多 10 个视频），并占用本地代理引用；
+    // 普通播放恢复旧行为：切源即清掉上一条缓存。
+    final isFeed = loadMore != null;
+    if (!kIsWeb && isFeed && !_feedProxyRefHeld) {
+      await LocalWebAssetServer.instance.acquireForVideo();
+      _feedProxyRefHeld = true;
+    }
+    VideoRangeCacheManager.instance.keepMultipleSessions = isFeed;
+    if (!isFeed) {
+      VideoRangeCacheManager.instance.clear();
+      if (_feedProxyRefHeld) {
+        unawaited(LocalWebAssetServer.instance.releaseForVideo());
+        _feedProxyRefHeld = false;
+      }
+    }
+
     _reportedPlayedIndexIds.clear();
     _playReportInFlight = false;
+    _streamInfoCache.clear();
     if (maxRetryCount != null && maxRetryCount >= 0) {
       maxReloadRetries = maxRetryCount;
     }
@@ -415,5 +448,8 @@ class PlayerController extends GetxController with WindowListener {
     }
     await loadPlaybackEnginePreference();
     await _initializePlayer(keepPosition: false);
+    if (isFeed && playlist.isNotEmpty) {
+      unawaited(_prefetchFeedPrefixes());
+    }
   }
 }

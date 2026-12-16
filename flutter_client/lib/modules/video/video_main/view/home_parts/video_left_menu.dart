@@ -33,6 +33,7 @@ class VideoLeftMenu extends StatelessWidget {
       playlist: items,
       initialIndex: 0,
       loadMore: ctrl.loadMore,
+      onFeedOrientationChanged: ctrl.resetForOrientation,
     );
   }
 

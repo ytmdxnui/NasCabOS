@@ -52,6 +52,9 @@ Future<({String url, bool holdVideoLocalProxy})> resolveP2pProxyForNative(
   return (url: raw, holdVideoLocalProxy: false);
 }
 
+/// Web 端没有本地代理与 Range 内存缓存，随机刷直接返回原 URL。
+Future<String> resolveFeedCachePlaybackUrl(String url) async => url.trim();
+
 /// 兼容旧调用：Web 端直接返回原 URL。
 Future<String> resolveP2pProxyUrlForNativeIfNeeded(String url) async {
   final r = await resolveP2pProxyForNative(url);
@@ -123,7 +126,6 @@ void registerFvp({List<String>? videoDecoders}) {
   _ensureWebVideoSizingCssInstalled();
   _ensureP2pFetchResponderInstalled();
 }
-
 
 void _ensureWebVideoSizingCssInstalled() {
   if (_webVideoSizingCssInstalled) return;
