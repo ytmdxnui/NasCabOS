@@ -1,8 +1,8 @@
-# NasCab OS · 个人自研增强版
+# NasCab OS · 个人影音短视频版
 
 > **简体中文** | [English](README.md)
 
-本项目基于上游 [nascab/NasCabOS](https://github.com/nascab/NasCabOS)，保留原项目的全部能力（照片、影音、音乐、图书、文件管理、分享、下载、Docker、远程终端等），并在此基础上完成了一系列自研功能增强。**本仓库为个人修改版，非 NasCab 官方发布。**
+本项目基于上游 [nascab/NasCabOS](https://github.com/nascab/NasCabOS)，保留原项目的全部能力（照片、影音、音乐、图书、文件管理、分享、下载、Docker、远程终端等），并在此基础上完成了一系列自研功能，重点增强个人影音与短视频播放体验。**本仓库为个人影音短视频版，非 NasCab 官方发布。**
 
 > 仓库已公开，欢迎下载、使用和反馈。
 
@@ -22,6 +22,8 @@
 3. Windows 安装包为 unsigned 配置，系统可能提示未知发布者；APK 使用项目自带签名。
 
 ## 自研功能详解
+
+以下为「个人影音短视频版」在个人影音、播放器与短视频方向的自研功能。
 
 ### 1. 短视频随机刷（影视库 & 多标签 App 共用底层）
 
@@ -131,5 +133,5 @@ npx electron-builder --win --x64 --config electron-builder.unsigned.json
 ## 致谢与声明
 
 - 上游项目：[nascab/NasCabOS](https://github.com/nascab/NasCabOS)，官方网站：<https://nas.cab>。
-- 本仓库为个人自研增强分支，新增功能与改动由仓库维护者完成；遵循原项目 LICENSE。
+- 本仓库为个人影音短视频版分支，新增功能与改动由仓库维护者完成；遵循原项目 LICENSE。
 - 本仓库发布包为个人构建版本，非官方发布，使用前请自行评估与备份数据。

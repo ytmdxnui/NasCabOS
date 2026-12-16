@@ -1,8 +1,8 @@
-# NasCab OS · Personal Enhanced Edition
+# NasCab OS · Personal Media & Short Video Edition
 
 > [简体中文](README.cn.md) | **English**
 
-This repository is based on the upstream [nascab/NasCabOS](https://github.com/nascab/NasCabOS). It keeps all original capabilities (photos, videos, music, books, files, sharing, downloads, Docker, remote terminal, etc.) and adds a set of personally developed enhancements. **This is a personal fork, not an official NasCab release.**
+This repository is based on the upstream [nascab/NasCabOS](https://github.com/nascab/NasCabOS). It keeps all original capabilities (photos, videos, music, books, files, sharing, downloads, Docker, remote terminal, etc.) and adds a set of personally developed features focused on personal media and short-video playback. **This is the Personal Media & Short Video Edition, not an official NasCab release.**
 
 > The repository is public. Downloads and feedback are welcome.
 
@@ -22,6 +22,8 @@ Release page: [GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/ta
 3. The Windows installer uses the unsigned configuration, so Windows may warn about an unknown publisher; the APK is signed with the project's own keystore.
 
 ## Featured Enhancements
+
+The Personal Media & Short Video Edition focuses on personal media, player and short-video enhancements.
 
 ### 1. Short-video Random Feed (shared by Video Library & Multi-tag App)
 
@@ -131,5 +133,5 @@ npx electron-builder --win --x64 --config electron-builder.unsigned.json
 ## Acknowledgements & Disclaimer
 
 - Upstream project: [nascab/NasCabOS](https://github.com/nascab/NasCabOS), official website: <https://nas.cab>.
-- This is a personal enhanced fork; new features and changes were made by the repository maintainer, following the original LICENSE.
+- This is the Personal Media & Short Video Edition fork; new features and changes were made by the repository maintainer, following the original LICENSE.
 - Release binaries here are personal builds, not official releases. Evaluate and back up your data before use.
