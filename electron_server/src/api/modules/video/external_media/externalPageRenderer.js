@@ -12,6 +12,23 @@ const path = require('path');
 const http = require('http');
 const { spawn } = require('child_process');
 const { createRenderCore } = require('./externalPageRenderCore');
+const externalNetUtil = require('./externalNetUtil');
+
+/** 取当前有效代理，随每次渲染请求传给子进程；改为显式直连时返回 ''，未配置时返回 undefined（让子进程自行判断）。 */
+function currentProxyForChild() {
+  try {
+    return externalNetUtil.getSystemProxyUrl() || '';
+  } catch (_) {
+    return '';
+  }
+}
+
+/** 给渲染 opts 注入当前代理（子进程渲染层据此设置 Electron 会话代理）。 */
+function withProxy(opts) {
+  const o = Object.assign({}, opts || {});
+  o.proxy = currentProxyForChild();
+  return o;
+}
 
 function loadElectronInProcess() {
   try {
@@ -156,6 +173,7 @@ function createChildSession() {
     const env = Object.assign({}, process.env);
     delete env.ELECTRON_RUN_AS_NODE;
     env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
+    env.EXTERNAL_MEDIA_PROXY = currentProxyForChild();
     const worker = path.join(__dirname, 'externalPageRenderWorker.js');
     let c;
     try {
@@ -242,7 +260,7 @@ function createChildSession() {
         return { ok: false, error: 'renderer_unavailable', html: '' };
       }
       const timeoutMs = Number(opts.timeoutMs) || DEFAULT_TIMEOUT_MS;
-      const out = await postJson(port, '/render', { url, opts: Object.assign({ timeoutMs }, opts) }, timeoutMs + 10000);
+      const out = await postJson(port, '/render', { url, opts: withProxy(Object.assign({ timeoutMs }, opts)) }, timeoutMs + 10000);
       if (out && out.error === 'renderer_unreachable') {
         // 渲染子进程可能已崩溃，下次调用时重新拉起
         const c = child;
@@ -271,7 +289,7 @@ function createChildSession() {
         return { ok: false, error: 'renderer_unavailable' };
       }
       const timeoutMs = Number(opts.timeoutMs) || 60000;
-      const out = await postJson(port, '/fetch', { url, opts }, timeoutMs + 15000);
+      const out = await postJson(port, '/fetch', { url, opts: withProxy(opts) }, timeoutMs + 15000);
       if (out && out.error === 'renderer_unreachable') {
         const c = child;
         child = null;
@@ -299,7 +317,7 @@ function createChildSession() {
         return { ok: false, error: 'renderer_unavailable' };
       }
       const timeoutMs = Number(opts.timeoutMs) || 12000;
-      const out = await postJson(port, '/fetch_page', { url, opts }, timeoutMs + 8000);
+      const out = await postJson(port, '/fetch_page', { url, opts: withProxy(opts) }, timeoutMs + 8000);
       if (out && out.error === 'renderer_unreachable') {
         const c = child;
         child = null;

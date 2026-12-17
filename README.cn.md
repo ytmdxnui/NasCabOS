@@ -8,12 +8,12 @@
 
 ## 下载安装（两个应用）
 
-发布页：[GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.9-android1.2.13)
+发布页：[GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.10-server)
 
 | 应用 | 版本 | 大小 | MD5 | 下载 |
 | --- | --- | --- | --- | --- |
-| Windows 服务端安装包（x64，内置 Web 端） | 1.2.9 | 358,512,410 字节 | `da002bb4c6bfe11959325c6095b9c40a` | [下载 exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.9-android1.2.13/NasCabOSServer-Setup-1.2.9-win-x64.exe) |
-| Android 客户端 APK（armv7 + arm64） | 1.2.13+33 | 187,993,351 字节 | `9b7d8a15ef2ddedfb0d24d7329e29f60` | [下载 APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.9-android1.2.13/NasCabOS-Android-1.2.13.apk) |
+| Windows 服务端安装包（x64，内置 Web 端） | 1.2.10 | 358,512,690 字节 | `8055a18631a68cf19269ea3abeaf0db2` | [下载 exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.10-server/NasCabOSServer-Setup-1.2.10-win-x64.exe) |
+| Android 客户端 APK（armv7 + arm64） | 1.2.13+33 | 187,993,351 字节 | `9b7d8a15ef2ddedfb0d24d7329e29f60` | [下载 APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.10-server/NasCabOS-Android-1.2.13.apk) |
 
 **使用说明**
 

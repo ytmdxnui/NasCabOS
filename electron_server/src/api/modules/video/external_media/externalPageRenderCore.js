@@ -30,8 +30,50 @@ function isChallengeHtml(html, title) {
   return false;
 }
 
-function createRenderCore(electron) {
+function createRenderCore(electron, options = {}) {
   let win = null;
+
+  // App 里配置的代理只注入到 Node 的 http/https 层，Electron 的 net.fetch / BrowserWindow
+  // 不会自动使用它。这里把当前有效代理同步到本 Electron 会话，使渲染层与 Node 层走同一条
+  // 出网线路；否则 NAS 上（系统层面无代理、代理只填在 App 里）列表/封面解析会直连失败。
+  const PROXY_BYPASS = 'localhost,127.0.0.1,::1,[::1],<local>';
+  let ses = null;
+  try {
+    ses = electron.session && electron.session.defaultSession;
+  } catch (_) {
+    ses = null;
+  }
+  let appliedProxy = undefined; // undefined=尚未设置过；''=已显式设为直连
+
+  async function applyProxy(proxy) {
+    if (!ses || typeof ses.setProxy !== 'function') return false;
+    const rules = proxy ? String(proxy).trim() : '';
+    if (rules === appliedProxy) return true;
+    try {
+      await ses.setProxy({
+        proxyRules: rules || 'direct://',
+        proxyBypassRules: PROXY_BYPASS,
+      });
+      appliedProxy = rules;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function ensureProxy(explicitProxy) {
+    let proxy = explicitProxy;
+    if (proxy === undefined || proxy === null) {
+      try { proxy = process.env.EXTERNAL_MEDIA_PROXY || ''; } catch (_) { proxy = ''; }
+    }
+    if (!proxy) {
+      try {
+        const netUtil = require('./externalNetUtil');
+        proxy = netUtil.getSystemProxyUrl() || '';
+      } catch (_) { proxy = ''; }
+    }
+    return applyProxy(proxy);
+  }
 
   function disposeWindow() {
     if (win) {
@@ -78,6 +120,7 @@ function createRenderCore(electron) {
   }
 
   async function render(url, opts = {}) {
+    await ensureProxy(opts && opts.proxy);
     let target = '';
     try {
       const u = new URL(String(url || '').trim());
@@ -155,6 +198,7 @@ function createRenderCore(electron) {
    * 返回 { ok, status, contentType, bodyBase64 }。
    */
   async function fetchResource(url, opts = {}) {
+    await ensureProxy(opts && opts.proxy);
     const MAX_RESOURCE = 20 * 1024 * 1024;
     let target = '';
     try {
@@ -219,6 +263,7 @@ function createRenderCore(electron) {
    * 返回 { ok, status, contentType, finalUrl, bodyBase64 }。
    */
   async function fetchPage(url, opts = {}) {
+    await ensureProxy(opts && opts.proxy);
     let target = '';
     try {
       const u = new URL(String(url || '').trim());

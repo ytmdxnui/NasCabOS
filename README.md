@@ -8,12 +8,12 @@ This repository is based on the upstream [nascab/NasCabOS](https://github.com/na
 
 ## Download & Install (Two Apps)
 
-Release page: [GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.9-android1.2.13)
+Release page: [GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.10-server)
 
 | App | Version | Size | MD5 | Download |
 | --- | --- | --- | --- | --- |
-| Windows Server Installer (x64, built-in Web client) | 1.2.9 | 358,512,410 bytes | `da002bb4c6bfe11959325c6095b9c40a` | [Download exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.9-android1.2.13/NasCabOSServer-Setup-1.2.9-win-x64.exe) |
-| Android Client APK (armv7 + arm64) | 1.2.13+33 | 187,993,351 bytes | `9b7d8a15ef2ddedfb0d24d7329e29f60` | [Download APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.9-android1.2.13/NasCabOS-Android-1.2.13.apk) |
+| Windows Server Installer (x64, built-in Web client) | 1.2.10 | 358,512,690 bytes | `8055a18631a68cf19269ea3abeaf0db2` | [Download exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.10-server/NasCabOSServer-Setup-1.2.10-win-x64.exe) |
+| Android Client APK (armv7 + arm64) | 1.2.13+33 | 187,993,351 bytes | `9b7d8a15ef2ddedfb0d24d7329e29f60` | [Download APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.10-server/NasCabOS-Android-1.2.13.apk) |
 
 **How to use**
 
