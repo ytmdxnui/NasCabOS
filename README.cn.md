@@ -8,12 +8,12 @@
 
 ## 下载安装（两个应用）
 
-发布页：[GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.8-android1.2.12)
+发布页：[GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.9-android1.2.13)
 
 | 应用 | 版本 | 大小 | MD5 | 下载 |
 | --- | --- | --- | --- | --- |
-| Windows 服务端安装包（x64，内置 Web 端） | 1.2.8 | 336,404,076 字节 | `a74e8204c09b74f365e82e75787f9058` | [下载 exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.8-android1.2.12/NasCabOSServer-Setup-1.2.8-win-x64.exe) |
-| Android 客户端 APK（armv7 + arm64） | 1.2.12+32 | 187,993,347 字节 | `1030ca6f08b911bf9338bd48421c0d25` | [下载 APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.8-android1.2.12/NasCabOS-Android-1.2.12.apk) |
+| Windows 服务端安装包（x64，内置 Web 端） | 1.2.9 | 358,512,410 字节 | `da002bb4c6bfe11959325c6095b9c40a` | [下载 exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.9-android1.2.13/NasCabOSServer-Setup-1.2.9-win-x64.exe) |
+| Android 客户端 APK（armv7 + arm64） | 1.2.13+33 | 187,993,351 字节 | `9b7d8a15ef2ddedfb0d24d7329e29f60` | [下载 APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.9-android1.2.13/NasCabOS-Android-1.2.13.apk) |
 
 **使用说明**
 
@@ -38,6 +38,8 @@
 - **随机 / 顺序刷新**：顶栏按钮切换刷新行为——顺序模式按站点分页同步；随机模式在源/标签的页面范围内随机选页拉新内容。每个源各存两个参数：`page_max`（最大页数：边界拉到新内容自动 +1~2 外扩，随机越界自动缩小）与 `page_certain`（站点分页条明确给出总页数时为确定性，范围内随机）。
 - **图集/视频整包下载**：网格封面下载按钮（带确认弹窗）可把整个图集下载到以图集标题命名的文件夹，或通过 ffmpeg 经流代理把整个视频下载为 mp4（自动去广告、解密 HLS）；后台任务带进度轮询，图集查看器内单张下载与整包共用目录。
 - **源与标签独立**：条目严格按所选源/标签过滤（不再聚合混淆）；空源自动补同步一次；顶栏新增手动刷新按钮，一键拉取最新内容。
+- **刷新更快、只刷当前源**：刷新时按钮转圈并禁点，只同步当前选中的源/标签；分页模板缓存、多源并发 3 路；列表滑到底自动按当前模式拉取下一页/随机页。
+- **分区不再串区**：图片源导入的条目始终留在图片区（即使站点详情页嵌了播放器）；启动时会一次性修复历史误判条目。
 
 ### 1. 短视频随机刷（影视库 & 多标签 App 共用底层）
 
