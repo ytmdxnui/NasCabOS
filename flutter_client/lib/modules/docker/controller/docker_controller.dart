@@ -23,6 +23,8 @@ class DockerController extends GetxController {
   final RxMap<String, dynamic> status = <String, dynamic>{}.obs;
   final RxMap<String, dynamic> config = <String, dynamic>{}.obs;
   final RxBool dockerAvailable = false.obs;
+  /// 守护进程不可达（可尝试从界面启动），与「Docker 命令未安装」区分开。
+  final RxBool dockerStartable = false.obs;
 
   final RxBool loadingOverview = false.obs;
   final RxBool loadingImages = false.obs;
@@ -72,6 +74,7 @@ class DockerController extends GetxController {
 
   void _applyUnsupportedServerVersion() {
     dockerAvailable.value = false;
+    dockerStartable.value = false;
     errorText.value = 'server_version_too_low'.tr;
     _clearDockerData();
   }
@@ -173,11 +176,14 @@ class DockerController extends GetxController {
     final res = await _api.getStatus();
     if (res.success) {
       dockerAvailable.value = true;
+      dockerStartable.value = false;
       status.assignAll(Map<String, dynamic>.from(res.data ?? const {}));
       errorText.value = '';
     } else {
       status.clear();
-      _applyRequestError(res, clearDockerData: true);
+      // 守护进程不可达只影响 Docker 数据，不应清掉任务列表/任务日志，
+      // 否则「启动 Docker」任务提交后无法在任务页跟踪日志。
+      _applyRequestError(res);
     }
     loadingOverview.value = false;
   }
@@ -325,7 +331,16 @@ class DockerController extends GetxController {
     bool clearDockerData = false,
   }) {
     errorText.value = _friendlyErrorMessage(res);
-    if (clearDockerData || _isDockerAvailabilityError(res)) {
+    final apiErrorKey = res.apiErrorKey?.trim() ?? '';
+    final message = res.message?.trim() ?? '';
+    // 命令缺失时报「请先安装 Docker」，此时启动按钮没有意义；
+    // 其他错误（如 START_FAILED）保留原来的可启动状态，避免按钮消失后无法重试。
+    if (_isDockerCommandMissing(apiErrorKey, message)) {
+      dockerStartable.value = false;
+    } else if (_isDockerUnavailable(apiErrorKey, message)) {
+      dockerStartable.value = true;
+    }
+    if (clearDockerData) {
       dockerAvailable.value = false;
       _clearDockerData();
     }

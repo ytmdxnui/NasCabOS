@@ -190,12 +190,14 @@ extension PlayerListener on PlayerController {
     _isPlaybackErrorDialogOpen = false;
     _resetPlayReportState();
 
-    final maxSkips = max(6, playlist.length);
+    // 连续放不出来的条数上限：达到上限就停下提示，不再无限往后跳，
+    // 否则链接整体失效时会一路狂跳把列表刷空、画面一直黑屏。
+    const maxSkips = 5;
     if (_feedSkipCount >= maxSkips) {
-      // 连续过多都放不了：给一次提示，但仍要继续往下跳。
-      // 原来这里直接 return，视频就永远卡在一条放不出来的片子上。
       _feedSkipCount = 0;
+      isInitialized.value = false;
       ToastUtil.show('player_playback_error'.tr);
+      return;
     }
     _feedSkipCount++;
     isInitialized.value = false;

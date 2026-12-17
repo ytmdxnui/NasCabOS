@@ -240,6 +240,9 @@ class AppHomeController extends GetxController {
     } else if (app == 'short_video') {
       AppRoutes.toShortVideoFeed();
       return;
+    } else if (app == 'external_media') {
+      AppRoutes.toExternalMedia();
+      return;
     } else if (app == 'book') {
       Get.to(() => const AppBookMainView());
       return;

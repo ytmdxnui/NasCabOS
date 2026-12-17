@@ -1,0 +1,357 @@
+'use strict';
+
+const knexUtil = require('../../../../db/knexUtil');
+const dbUtil = require('../../../../db/dbUtil');
+const tableExternalSource = require('../../../../db/table/tableExternalSource');
+const tableExternalMedia = require('../../../../db/table/tableExternalMedia');
+const externalMediaService = require('./externalMediaService');
+const Logger = require('../../../../utils/logger');
+
+const VALID_ZONES = new Set(['image', 'video', 'short']);
+
+let _schemaReady = null;
+function ensureSchema() {
+  if (!_schemaReady) {
+    _schemaReady = (async () => {
+      await tableExternalSource.createTable();
+      await tableExternalMedia.createTable();
+    })().catch(err => {
+      _schemaReady = null;
+      throw err;
+    });
+  }
+  return _schemaReady;
+}
+
+function _knex() {
+  return knexUtil.getInstance(dbUtil.DB_PATHS.VIDEO_DB);
+}
+
+function _getUid(user) {
+  const uid = user && user.id ? Number(user.id) : 0;
+  return uid > 0 ? uid : 0;
+}
+
+function _toInt(v) {
+  const n = Number(v || 0) || 0;
+  return Number.isFinite(n) ? Math.trunc(n) : 0;
+}
+
+function _str(v) {
+  if (v === undefined || v === null) return '';
+  return String(v).trim();
+}
+
+function _zone(v) {
+  const z = _str(v).toLowerCase();
+  return VALID_ZONES.has(z) ? z : 'video';
+}
+
+function _normalizeUrl(raw) {
+  let u = _str(raw);
+  if (!u) return '';
+  try {
+    const parsed = new URL(u);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    u = parsed.toString();
+  } catch (_) {
+    return '';
+  }
+  return u.length <= 4000 ? u : '';
+}
+
+function _parseUrls(raw) {
+  if (Array.isArray(raw)) return raw.map(_normalizeUrl).filter(Boolean);
+  const s = _str(raw);
+  if (!s) return [];
+  try {
+    const arr = JSON.parse(s);
+    if (Array.isArray(arr)) return arr.map(_normalizeUrl).filter(Boolean);
+  } catch (_) {}
+  return s.split(/[\r\n,]+/).map(_normalizeUrl).filter(Boolean);
+}
+
+function _rowToSource(r) {
+  return {
+    id: _toInt(r.id),
+    uid: _toInt(r.uid),
+    parent_id: _toInt(r.parent_id),
+    zone: _str(r.zone) || 'video',
+    name: _str(r.name),
+    urls: _parseUrls(r.urls),
+    enabled: _toInt(r.enabled) !== 0,
+    sort_order: _toInt(r.sort_order),
+    sync_status: _toInt(r.sync_status),
+    sync_error: _str(r.sync_error),
+    last_sync_at: r.last_sync_at || null,
+  };
+}
+
+// 保存/同步请求会做耗时的站点解析：服务端串行处理，配合幂等去重避免并发重复创建与解析打架
+let _saveChain = Promise.resolve();
+
+class ExternalSourceService {
+  async list(user, input = {}) {
+    await ensureSchema();
+    const uid = _getUid(user);
+    const knex = _knex();
+    const zone = _zone((input || {}).zone);
+    let q = knex(tableExternalSource.tableName).where({ uid });
+    if (_str((input || {}).zone)) q = q.where({ zone });
+    if ((input || {}).parent_id !== undefined && (input || {}).parent_id !== null) {
+      q = q.where({ parent_id: _toInt((input || {}).parent_id) });
+    }
+    const rows = await q.orderBy('sort_order', 'asc').orderBy('id', 'desc').limit(500).catch(() => []);
+    return { items: (rows || []).map(_rowToSource) };
+  }
+
+  save(user, input = {}) {
+    const run = _saveChain.catch(() => {}).then(() => this._saveImpl(user, input));
+    _saveChain = run.catch(() => {});
+    return run;
+  }
+
+  async _saveImpl(user, input = {}) {
+    await ensureSchema();
+    const uid = _getUid(user);
+    if (!uid) {
+      const err = new Error('common.UNAUTHORIZED');
+      err.statusCode = 401;
+      throw err;
+    }
+    const knex = _knex();
+    const body = input || {};
+    const id = _toInt(body.id);
+    let parentId = Math.max(0, _toInt(body.parent_id));
+    let zone = _zone(body.zone);
+    const name = _str(body.name) || '未命名源';
+    const urls = _parseUrls(body.urls);
+    // 分类标签必须挂在本用户的顶层源下，且分区随所属源
+    let parent = null;
+    if (parentId > 0) {
+      parent = await knex(tableExternalSource.tableName)
+        .where({ uid, id: parentId })
+        .first()
+        .catch(() => null);
+      if (!parent || _toInt(parent.parent_id) > 0) {
+        parentId = 0;
+      } else {
+        zone = _zone(parent.zone);
+      }
+    }
+    // 编辑已有源时保持其归属不变（分类标签不通过该入口改成顶层源）
+    if (id > 0 && parentId === 0) {
+      const cur = await knex(tableExternalSource.tableName).where({ uid, id }).first().catch(() => null);
+      if (cur) parentId = _toInt(cur.parent_id);
+    }
+    const now = new Date();
+    const data = {
+      uid,
+      parent_id: parentId,
+      zone,
+      name,
+      urls: JSON.stringify(urls),
+      enabled: body.enabled === false || body.enabled === 0 ? 0 : 1,
+      sort_order: _toInt(body.sort_order),
+      mtime: now,
+    };
+
+    let sourceId = id;
+    if (id > 0) {
+      await knex(tableExternalSource.tableName).where({ uid, id }).update(data).catch(() => {});
+    } else {
+      // 幂等去重：同一用户下「同层级 + 同分区 + 同名 + 同链接集合」的源已存在时直接复用，
+      // 避免客户端超时重试/重复提交把同一个源创建两条
+      const dup = await knex(tableExternalSource.tableName)
+        .where({ uid, parent_id: parentId, zone, name, urls: data.urls })
+        .first()
+        .catch(() => null);
+      if (dup) {
+        sourceId = _toInt(dup.id);
+      } else {
+        const inserted = await knex(tableExternalSource.tableName).insert({ ...data, ctime: now }, 'id');
+        // knex + sqlite 可能返回标量 id，也可能返回 [{id}]
+        const first = Array.isArray(inserted) ? inserted[0] : inserted;
+        sourceId = _toInt(first && typeof first === 'object' ? first.id : first);
+      }
+    }
+
+    // 同步入库：把该源的 URL 写进 external_media，绑定 source_id / zone / title
+    let info = { added: 0, skipped: 0, total: 0, error: '' };
+    try {
+      info = await this._syncItems(uid, sourceId, zone, name, urls);
+    } catch (e) {
+      info = { added: 0, skipped: 0, total: 0, error: String((e && e.message) || e).slice(0, 300) };
+      Logger.warn('[externalSource.save] sync failed:', info.error);
+    }
+    const syncStatus = !urls.length ? 0 : !info.error && (info.added > 0 || info.skipped > 0 || info.total > 0) ? 1 : 2;
+    const syncError = syncStatus === 2 ? (info.error || 'no_items_imported') : null;
+    await knex(tableExternalSource.tableName)
+      .where({ uid, id: sourceId })
+      .update({ sync_status: syncStatus, sync_error: syncError, last_sync_at: new Date() })
+      .catch(() => {});
+    const row = await knex(tableExternalSource.tableName).where({ uid, id: sourceId }).first().catch(() => null);
+    return {
+      source: row ? _rowToSource(row) : null,
+      added: info.added,
+      skipped: info.skipped,
+      total: info.total,
+      sync_error: syncError || '',
+      urlCount: urls.length,
+    };
+  }
+
+  /** 重新同步某个源/分类标签（用于失败重试、每日内容更新与手动刷新） */
+  async sync(user, id) {
+    await ensureSchema();
+    const uid = _getUid(user);
+    const rowId = _toInt(id);
+    if (!uid || !rowId) return null;
+    const knex = _knex();
+    const row = await knex(tableExternalSource.tableName).where({ uid, id: rowId }).first().catch(() => null);
+    if (!row) return null;
+    const zone = _zone(row.zone);
+    const name = _str(row.name);
+    const urls = _parseUrls(row.urls);
+    let info = { added: 0, skipped: 0, total: 0, error: '' };
+    try {
+      info = await this._syncItems(uid, rowId, zone, name, urls);
+    } catch (e) {
+      info = { added: 0, skipped: 0, total: 0, error: String((e && e.message) || e).slice(0, 300) };
+      Logger.warn('[externalSource.sync] failed:', info.error);
+    }
+    const syncStatus = !urls.length ? 0 : !info.error && (info.added > 0 || info.skipped > 0 || info.total > 0) ? 1 : 2;
+    const syncError = syncStatus === 2 ? (info.error || 'no_items_imported') : null;
+    await knex(tableExternalSource.tableName)
+      .where({ uid, id: rowId })
+      .update({ sync_status: syncStatus, sync_error: syncError, last_sync_at: new Date() })
+      .catch(() => {});
+    const updated = await knex(tableExternalSource.tableName).where({ uid, id: rowId }).first().catch(() => null);
+    return {
+      source: updated ? _rowToSource(updated) : null,
+      added: info.added,
+      skipped: info.skipped,
+      total: info.total,
+      sync_error: syncError || '',
+    };
+  }
+
+  /** 把源的 URL 同步到媒体表（新增缺失项走统一导入探测；已存在则更新归属） */
+  async _syncItems(uid, sourceId, zone, title, urls) {
+    const knex = _knex();
+    const now = new Date();
+    let added = 0;
+    let skipped = 0;
+    let error = '';
+    if (urls.length) {
+      const existing = await knex(tableExternalMedia.tableName)
+        .select('id', 'url')
+        .where({ uid })
+        .whereIn('url', urls)
+        .catch(() => []);
+      const map = new Map((existing || []).map(r => [r.url, _toInt(r.id)]));
+
+      const toImport = [];
+      for (const url of urls) {
+        const hit = map.get(url);
+        if (hit) {
+          await knex(tableExternalMedia.tableName).where({ uid, id: hit }).update({
+            source_id: sourceId, zone, title, mtime: now,
+          }).catch(() => {});
+        } else {
+          toImport.push({ url, name: title, title, zone, source_id: sourceId, origin_url: url, zone_auto: true });
+        }
+      }
+
+      if (toImport.length) {
+        try {
+          const res = await externalMediaService.importUrls({ id: uid, username: '' }, { urls: toImport });
+          added = _toInt(res && res.added);
+          skipped = _toInt(res && res.skipped);
+        } catch (e) {
+          error = String((e && e.message) || e).slice(0, 300);
+          Logger.warn('[externalSource._syncItems] import failed:', error);
+        }
+      }
+
+      // 该源 URL 列表中已移除的旧链接：只清理由它展开出来的条目（origin_url 匹配），
+      // 绝不能按 url 反查 source_id 整批删除，否则重新保存/编辑源会把展开后的条目全部清空
+      await knex(tableExternalMedia.tableName)
+        .where({ uid, source_id: sourceId })
+        .whereNotNull('origin_url')
+        .whereNot('origin_url', '')
+        .whereNotIn('origin_url', urls)
+        .del()
+        .catch(() => {});
+    }
+
+    // 旧数据（此前未经探测直接入库）顺手补解析，最多 10 条避免保存过慢
+    try {
+      const stale = await knex(tableExternalMedia.tableName)
+        .select('id')
+        .where({ uid, source_id: sourceId, probe_status: 0 })
+        .whereIn('media_type', ['unknown', 'page'])
+        .limit(10)
+        .catch(() => []);
+      for (const r of stale || []) {
+        await externalMediaService.reprobe({ id: uid }, r.id).catch(() => {});
+      }
+    } catch (_) {}
+
+    const countRow = await knex(tableExternalMedia.tableName)
+      .where({ uid, source_id: sourceId })
+      .count({ c: '*' })
+      .first()
+      .catch(() => ({ c: 0 }));
+    const total = _toInt(countRow && countRow.c);
+
+    // 分区自动纠正：源里解析出的是短视频/图片库，却建在了其他分区时，自动归到内容实际分区，
+    // 避免内容明明解析成功却因为分区不匹配在主界面看不到
+    try {
+      const zoneRows = await knex(tableExternalMedia.tableName)
+        .select('zone')
+        .where({ uid, source_id: sourceId })
+        .count({ c: '*' })
+        .groupBy('zone')
+        .orderBy('c', 'desc')
+        .catch(() => []);
+      const topZone = zoneRows && zoneRows[0] && ['image', 'video', 'short'].includes(zoneRows[0].zone)
+        ? zoneRows[0].zone
+        : '';
+      if (topZone) {
+        const srcRow = await knex(tableExternalSource.tableName).where({ uid, id: sourceId }).first().catch(() => null);
+        if (srcRow && _toInt(srcRow.parent_id) === 0 && srcRow.zone !== topZone) {
+          await knex(tableExternalSource.tableName).where({ uid, id: sourceId }).update({ zone: topZone, mtime: new Date() }).catch(() => {});
+          await knex(tableExternalSource.tableName).where({ uid, parent_id: sourceId }).update({ zone: topZone, mtime: new Date() }).catch(() => {});
+          Logger.info(`[externalSource] source ${sourceId} zone auto-corrected: ${srcRow.zone} -> ${topZone}`);
+        }
+      }
+    } catch (_) {}
+    if (!urls.length) return { added, skipped, total, error: '' };
+    if (!error && added === 0 && skipped === 0 && total === 0) {
+      error = 'no_items_imported';
+    }
+    return { added, skipped, total, error };
+  }
+
+  async remove(user, id) {
+    await ensureSchema();
+    const uid = _getUid(user);
+    const rowId = _toInt(id);
+    if (!uid || !rowId) return false;
+    const knex = _knex();
+    // 删除源时一并删除其下的分类标签，并解除所有相关媒体项归属
+    const children = await knex(tableExternalSource.tableName)
+      .select('id')
+      .where({ uid, parent_id: rowId })
+      .catch(() => []);
+    const childIds = (children || []).map(r => _toInt(r.id)).filter(Boolean);
+    const allIds = [rowId, ...childIds];
+    await knex(tableExternalSource.tableName).where({ uid }).whereIn('id', allIds).del().catch(() => {});
+    // 解析入库的内容随源/分类标签一并删除（不再残留在主界面继续展示/解析）
+    await knex(tableExternalMedia.tableName).where({ uid }).whereIn('source_id', allIds).del().catch(() => {});
+    return true;
+  }
+}
+
+module.exports = new ExternalSourceService();

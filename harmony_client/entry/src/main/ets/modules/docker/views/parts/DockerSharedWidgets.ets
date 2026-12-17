@@ -215,16 +215,41 @@ export struct DockerContainerBadge {
 @ComponentV2
 export struct DockerErrorBanner {
   @Param text: string = '';
+  @Param actionText: string = '';
+  @Param onAction: () => void = (): void => {
+  };
+  @Param actionBusy: boolean = false;
 
   build() {
-    Row({ space: 8 }) {
-      SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
-        .fontSize(20)
-        .fontColor(['#FFFFFF'])
-      Text(this.text)
-        .fontSize(13)
-        .fontColor('#FFFFFF')
-        .layoutWeight(1)
+    Column({ space: 8 }) {
+      Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+          .fontSize(20)
+          .fontColor(['#FFFFFF'])
+        Text(this.text)
+          .fontSize(13)
+          .fontColor('#FFFFFF')
+          .layoutWeight(1)
+      }
+      .width('100%')
+      if (this.actionText.length > 0) {
+        Row() {
+          Button(this.actionText)
+            .fontSize(13)
+            .fontColor('#FFFFFF')
+            .backgroundColor(Color.Transparent)
+            .border({ width: 1, color: '#FFFFFF80' })
+            .height(32)
+            .padding({ left: 12, right: 12 })
+            .enabled(!this.actionBusy)
+            .opacity(this.actionBusy ? 0.5 : 1)
+            .onClick((): void => {
+              this.onAction();
+            })
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+      }
     }
     .width('100%')
     .padding(12)

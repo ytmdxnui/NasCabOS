@@ -13,11 +13,12 @@ class AdminCreateView extends GetView<AdminCreateController> {
 
   @override
   Widget build(BuildContext context) {
+    // 用 GetBuilder 的 init 注册控制器；响应式刷新交给 _buildContent 内的 Obx。
+    // 不能在外层再包一个空的 Obx —— GetX 会抛 "improper use of a GetX"
+    // 导致整页渲染失败（白屏）。
     return GetBuilder<AdminCreateController>(
       init: AdminCreateController(),
-      builder: (controller) {
-        return Obx(() => _buildContent(context));
-      },
+      builder: (controller) => _buildContent(context),
     );
   }
 
@@ -29,7 +30,13 @@ class AdminCreateView extends GetView<AdminCreateController> {
           final theme = Theme.of(context);
           final isMobile = DeviceUtils.isPhone(context);
 
-          return Center(
+          // 在这里读取响应式变量以建立监听（下拉选中项/自定义密保/提交loading），
+          // 否则 Obx 内无 observable 会抛 "improper use of a GetX" 导致白屏。
+          return Obx(() {
+            controller.selectedQuestion.value;
+            controller.isCustomQuestion.value;
+            controller.isLoading.value;
+            return Center(
             child: Container(
               height: isMobile ? double.infinity : null,
               constraints: BoxConstraints(
@@ -195,7 +202,8 @@ class AdminCreateView extends GetView<AdminCreateController> {
                 ),
               ),
             ),
-          );
+            ); // Center
+          }); // Obx
         },
       ),
     );

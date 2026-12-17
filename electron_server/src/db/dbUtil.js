@@ -282,6 +282,14 @@ class DbUtil {
         connection: this.getConnectVideoDb(),
       },
       {
+        fileName: 'tableExternalMedia', //外链媒体项表（自有/公开直链，按用户隔离）
+        connection: this.getConnectVideoDb(),
+      },
+      {
+        fileName: 'tableExternalSource', //外链源表（分区下的命名 URL 集合，按用户隔离）
+        connection: this.getConnectVideoDb(),
+      },
+      {
         fileName: 'tableVideoCollection', //影音合集表
         connection: this.getConnectVideoDb(),
       },

@@ -57,6 +57,26 @@ class DockerManagerContent extends StatelessWidget {
                 leading: const BackButton(),
                 title: Text('app_docker'.tr),
                 actions: [
+                  Obx(() {
+                    if (!ctrl.dockerAvailable.value &&
+                        !ctrl.dockerStartable.value) {
+                      return const SizedBox.shrink();
+                    }
+                    final shouldStart = !ctrl.dockerAvailable.value;
+                    return IconButton(
+                      tooltip: shouldStart
+                          ? 'docker_start_service'.tr
+                          : 'docker_stop_service'.tr,
+                      onPressed: ctrl.dockerServiceOperating.value
+                          ? null
+                          : () => ctrl.toggleDockerService(),
+                      icon: Icon(
+                        shouldStart
+                            ? Icons.play_circle_outline
+                            : Icons.stop_circle_outlined,
+                      ),
+                    );
+                  }),
                   IconButton(
                     tooltip: 'refresh'.tr,
                     onPressed: () => ctrl.refreshAll(showLoading: false),
@@ -165,20 +185,49 @@ class _DockerSidebar extends StatelessWidget {
 
     return SizedBox(
       width: 220,
-      child: OneLevelSideMenu(
-        currentKey: controller.currentTab,
-        onSelect: (key) => controller.currentTab.value = key,
-        items: tabs
-            .map(
-              (tab) => OneLevelSideMenuItem(
-                title: tab.$3.tr,
-                key: tab.$1,
-                icon: tab.$2,
+      child: Column(
+        children: [
+          Expanded(
+            child: OneLevelSideMenu(
+              currentKey: controller.currentTab,
+              onSelect: (key) => controller.currentTab.value = key,
+              items: tabs
+                  .map(
+                    (tab) => OneLevelSideMenuItem(
+                      title: tab.$3.tr,
+                      key: tab.$1,
+                      icon: tab.$2,
+                    ),
+                  )
+                  .toList(growable: false),
+              showCollapseToggle: false,
+              topPlaceholderHeight: DockerManagerContent._desktopTopInset,
+            ),
+          ),
+          Obx(() {
+            if (!controller.dockerAvailable.value &&
+                !controller.dockerStartable.value) {
+              return const SizedBox.shrink();
+            }
+            final shouldStart = !controller.dockerAvailable.value;
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+              child: CustomButton(
+                text: shouldStart
+                    ? 'docker_start_service'.tr
+                    : 'docker_stop_service'.tr,
+                icon: Icon(
+                  shouldStart
+                      ? Icons.play_circle_outline
+                      : Icons.stop_circle_outlined,
+                ),
+                isPrimary: false,
+                isDisabled: controller.dockerServiceOperating.value,
+                onPressed: () => controller.toggleDockerService(),
               ),
-            )
-            .toList(growable: false),
-        showCollapseToggle: false,
-        topPlaceholderHeight: DockerManagerContent._desktopTopInset,
+            );
+          }),
+        ],
       ),
     );
   }
@@ -203,6 +252,26 @@ class _DockerTopBar extends StatelessWidget {
             runSpacing: 8,
             alignment: WrapAlignment.end,
             children: [
+              Obx(() {
+                if (!controller.dockerAvailable.value &&
+                    !controller.dockerStartable.value) {
+                  return const SizedBox.shrink();
+                }
+                final shouldStart = !controller.dockerAvailable.value;
+                return CustomButton(
+                  text: shouldStart
+                      ? 'docker_start_service'.tr
+                      : 'docker_stop_service'.tr,
+                  icon: Icon(
+                    shouldStart
+                        ? Icons.play_circle_outline
+                        : Icons.stop_circle_outlined,
+                  ),
+                  isPrimary: false,
+                  isDisabled: controller.dockerServiceOperating.value,
+                  onPressed: () => controller.toggleDockerService(),
+                );
+              }),
               CustomButton(
                 text: 'refresh'.tr,
                 icon: const Icon(Icons.refresh_outlined),
@@ -258,7 +327,16 @@ class _DockerBody extends StatelessWidget {
                   appMode ? 12 : 20,
                   0,
                 ),
-                child: _ErrorBanner(text: errorText),
+                child: _ErrorBanner(
+                  text: errorText,
+                  actionText: controller.dockerStartable.value
+                      ? 'docker_start_service'.tr
+                      : null,
+                  onAction: controller.dockerStartable.value
+                      ? () => controller.toggleDockerService()
+                      : null,
+                  actionBusy: controller.dockerServiceOperating.value,
+                ),
               ),
             const SizedBox(height: 12),
 

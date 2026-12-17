@@ -8,6 +8,7 @@ const videoListController = require('./list/videoListController');
 const videoFavoriteController = require('./favorite/videoFavoriteController');
 const videoFeedController = require('./feed/videoFeedController');
 const shortVideoTagController = require('./shortVideo/shortVideoTagController');
+const externalMediaController = require('./external_media/externalMediaController');
 const videoDislikeController = require('./dislike/videoDislikeController');
 const videoCollectionController = require('./collection/videoCollectionController');
 const videoSmartAlbumController = require('./smartAlbum/videoSmartAlbumController');
@@ -62,6 +63,38 @@ router.post('/feed/played', authenticateJWT, videoFeedController.reportPlayed);
 // 独立的多标签短视频 App：标签与文件夹配置（按用户隔离）
 router.post('/short_video/tags/get', authenticateJWT, shortVideoTagController.getTags);
 router.post('/short_video/tags/save', authenticateJWT, shortVideoTagController.saveTags);
+
+// 外链媒体内置 App：自有/公开直链入库、随机刷、标记（按用户隔离）
+router.post('/external_media/import', authenticateJWT, externalMediaController.importUrls);
+router.post('/external_media/feed', authenticateJWT, externalMediaController.getFeed);
+router.post('/external_media/list', authenticateJWT, externalMediaController.list);
+router.post('/external_media/mark', authenticateJWT, externalMediaController.mark);
+router.post('/external_media/played', authenticateJWT, externalMediaController.reportPlayed);
+router.post('/external_media/remove', authenticateJWT, externalMediaController.remove);
+router.post('/external_media/reprobe', authenticateJWT, externalMediaController.reprobe);
+router.post('/external_media/images', authenticateJWT, externalMediaController.images);
+// 外链图片代理（Image.network 无法带 JWT，GET 直连，仅转发 image/*）
+router.get('/external_media/image_proxy', externalMediaController.imageProxy);
+// 外链流代理（m3u8 重写 / 分片透传，供 video 标签与 hls.js 直接访问，GET 直连）
+router.get('/external_media/stream_proxy', externalMediaController.streamProxy);
+router.post('/external_media/resolve', authenticateJWT, externalMediaController.resolve);
+// 阶段2：分页列表 / 源管理 / 下载到 NAS
+router.post('/external_media/list_paged', authenticateJWT, externalMediaController.listPaged);
+router.post('/external_media/favorites', authenticateJWT, externalMediaController.favorites);
+router.post('/external_media/source/list', authenticateJWT, externalMediaController.sourceList);
+router.post('/external_media/source/save', authenticateJWT, externalMediaController.sourceSave);
+router.post('/external_media/source/sync', authenticateJWT, externalMediaController.sourceSync);
+router.post('/external_media/source/remove', authenticateJWT, externalMediaController.sourceRemove);
+router.post('/external_media/link/list', authenticateJWT, externalMediaController.linkList);
+router.post('/external_media/link/save', authenticateJWT, externalMediaController.linkSave);
+router.post('/external_media/link/remove', authenticateJWT, externalMediaController.linkRemove);
+router.post('/external_media/download/root/get', authenticateJWT, externalMediaController.downloadRootGet);
+router.post('/external_media/download/root/set', authenticateJWT, externalMediaController.downloadRootSet);
+router.post('/external_media/download/one', authenticateJWT, externalMediaController.downloadOne);
+router.post('/external_media/download/start', authenticateJWT, externalMediaController.downloadStart);
+router.post('/external_media/download/image', authenticateJWT, externalMediaController.downloadImage);
+router.post('/external_media/download/favorites', authenticateJWT, externalMediaController.downloadFavorites);
+router.post('/external_media/download/task', authenticateJWT, externalMediaController.downloadTask);
 
 // 「不喜爱」标记（与「喜爱」互斥）与管理员统计/批量删除
 router.post('/dislike/add', authenticateJWT, videoDislikeController.add);

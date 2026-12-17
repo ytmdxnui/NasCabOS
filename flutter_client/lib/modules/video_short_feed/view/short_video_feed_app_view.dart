@@ -33,6 +33,8 @@ class _ShortVideoFeedAppViewState extends State<ShortVideoFeedAppView> {
 
   void _openHome() => AppRoutes.toHome();
 
+  void _openExternalMedia() => AppRoutes.toExternalMedia();
+
   Future<void> _openEditor(ShortVideoTag? tag) async {
     await Get.to(() => ShortVideoTagEditorView(tag: tag));
   }
@@ -262,6 +264,11 @@ class _ShortVideoFeedAppViewState extends State<ShortVideoFeedAppView> {
           onPressed: _openHome,
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.link),
+            tooltip: 'external_media_title'.tr,
+            onPressed: _openExternalMedia,
+          ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'refresh'.tr,

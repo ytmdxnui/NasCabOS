@@ -8,12 +8,12 @@ This repository is based on the upstream [nascab/NasCabOS](https://github.com/na
 
 ## Download & Install (Two Apps)
 
-Release page: [GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.5-android1.2.9)
+Release page: [GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.6-android1.2.10)
 
 | App | Version | Size | MD5 | Download |
 | --- | --- | --- | --- | --- |
-| Windows Server Installer (x64, built-in Web client) | 1.2.5 | 268,346,201 bytes | `eeb771938d9a3d41c7b75179146e717e` | [Download exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.5-android1.2.9/NasCabOSServer-Setup-1.2.5-win-x64.exe) |
-| Android Client APK (armv7 + arm64) | 1.2.9+29 | 187,218,430 bytes | `4c0fb93f1a764fc92cf29314e13c038c` | [Download APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.5-android1.2.9/NasCabOS-Android-1.2.9.apk) |
+| Windows Server Installer (x64, built-in Web client) | 1.2.6 | 311,694,609 bytes | `43f8536b4575ec2d892ecd396fb05569` | [Download exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.6-android1.2.10/NasCabOSServer-Setup-1.2.6-win-x64.exe) |
+| Android Client APK (armv7 + arm64) | 1.2.10+30 | 187,960,503 bytes | `3a817b1e62cd1f4066466272bb4e7c7f` | [Download APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.6-android1.2.10/NasCabOS-Android-1.2.10.apk) |
 
 **How to use**
 
@@ -24,6 +24,18 @@ Release page: [GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/ta
 ## Featured Enhancements
 
 The Personal Media & Short Video Edition focuses on personal media, player and short-video enhancements.
+
+### 0. External Media App (new in this release)
+
+A built-in "External Media" app that plays videos, short videos and browses photo galleries from external websites, all inside NasCab:
+
+![External Media app - image zone](docs/external_media_gallery.png)
+
+- **Three zones**: video, short-video and image; add any external site URL as a source, and the parser auto-detects listing pages / video detail pages / photo albums and follows site pagination automatically.
+- **Smart video playback**: HLS streams are played through a local stream proxy that strips SSAI injected ad segments (prefixed/interstitial ads), auto-selects the fastest route (system proxy vs direct) per host with 6-second failover, and rewrites playlists so standard players can consume them.
+- **Image compatibility**: AVIF/HEIC images are transcoded to JPEG by the server (sharp, mozjpeg) on the fly for viewing, with a disk cache; downloaded galleries are converted to JPEG during download as well.
+- **Full gallery/video download**: the grid download button (with a size-confirm dialog) downloads a whole photo gallery into a folder named after the gallery, or an entire video via ffmpeg through the stream proxy (ads stripped, decrypted HLS → mp4). Background task with progress polling; single-image download inside the gallery viewer saves into the same folder.
+- **Independent sources & tags**: entries are filtered strictly by the selected source or tag (no aggregation mixing), empty sources auto-resync once, and the AppBar has a manual refresh button.
 
 ### 1. Short-video Random Feed (shared by Video Library & Multi-tag App)
 

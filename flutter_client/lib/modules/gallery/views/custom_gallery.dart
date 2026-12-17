@@ -542,6 +542,56 @@ class _CustomGalleryState extends State<CustomGallery>
                               ),
                             ),
                           ),
+                        // 非阻塞加载提示：后台仍在解析更多图片时显示，不挡住当前浏览
+                        Obx(() {
+                          final hint = ctrl.loadingHint.value;
+                          if (hint.isEmpty) return const SizedBox.shrink();
+                          return Positioned(
+                            top: MediaQuery.paddingOf(context).top + 72,
+                            left: 16,
+                            right: 16,
+                            child: IgnorePointer(
+                              child: Center(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.6),
+                                    borderRadius: BorderRadius.circular(18),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const SizedBox(
+                                        width: 12,
+                                        height: 12,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white70,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: Text(
+                                          hint,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 12,
+                                            decoration: TextDecoration.none,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        }),
                       ],
                     );
                   },

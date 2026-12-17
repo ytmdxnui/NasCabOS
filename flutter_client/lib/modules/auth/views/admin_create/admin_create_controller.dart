@@ -43,6 +43,29 @@ class AdminCreateController extends GetxController {
   void onInit() {
     super.onInit();
 
+    // 关键：先初始化 TextEditingController，再处理 serverInfo 探测。
+    // 否则兜底分支中任一异常（如 AuthApiService 未注册、checkServerStatus 失败）
+    // 都会中断 onInit，导致这些 late final 从未赋值，build 时抛
+    // LateInitializationError，整页空白。
+    usernameController = TextEditingController();
+    passwordController = TextEditingController();
+    securityQuestionController = TextEditingController();
+    securityAnswerController = TextEditingController();
+
+    usernameController.addListener(() => username.value = usernameController.text);
+    passwordController.addListener(() => password.value = passwordController.text);
+    securityQuestionController.addListener(
+      () => securityQuestion.value = securityQuestionController.text,
+    );
+    securityAnswerController.addListener(
+      () => securityAnswer.value = securityAnswerController.text,
+    );
+
+    _initServerInfo();
+  }
+
+  /// 解析创建管理员所属的服务器信息（失败不影响页面渲染）。
+  void _initServerInfo() {
     // 尝试拿到列表的controller，如果未注册则走参数或baseUrl兜底
     final hasServerList = Get.isRegistered<ServerListController>();
     final ServerListController? serverListController = hasServerList
@@ -69,41 +92,27 @@ class AdminCreateController extends GetxController {
           isAutoScanned: false,
           isLocalServer: false,
         );
-        AuthApiService.instance.checkServerStatus(false).then((status) {
-          serverInfo.serverId =
-              status.serverData?['serverId'] ?? serverInfo.serverId;
-          serverInfo.serverPortHttp =
-              status.serverData?['httpPort']?.toString() ??
-              serverInfo.serverPortHttp;
-          serverInfo.serverPortHttps =
-              status.serverData?['httpsPort']?.toString() ??
-              serverInfo.serverPortHttps;
-          serverInfo.serverHostName =
-              status.serverData?['hostname'] ?? serverInfo.serverHostName;
-          serverInfo.serverPlatform =
-              status.serverData?['platform'] ?? serverInfo.serverPlatform;
-        });
+        // 仅用于补全展示字段；失败时保持默认值即可，绝不能影响页面渲染。
+        try {
+          AuthApiService.instance.checkServerStatus(false).then((status) {
+            serverInfo.serverId =
+                status.serverData?['serverId'] ?? serverInfo.serverId;
+            serverInfo.serverPortHttp =
+                status.serverData?['httpPort']?.toString() ??
+                serverInfo.serverPortHttp;
+            serverInfo.serverPortHttps =
+                status.serverData?['httpsPort']?.toString() ??
+                serverInfo.serverPortHttps;
+            serverInfo.serverHostName =
+                status.serverData?['hostname'] ?? serverInfo.serverHostName;
+            serverInfo.serverPlatform =
+                status.serverData?['platform'] ?? serverInfo.serverPlatform;
+          }).catchError((_) {});
+        } catch (_) {
+          // 服务未就绪/未注册时忽略，serverInfo 保留兜底值
+        }
       }
     }
-    // 初始化 TextEditingController
-    usernameController = TextEditingController();
-    passwordController = TextEditingController();
-    securityQuestionController = TextEditingController();
-    securityAnswerController = TextEditingController();
-
-    // 监听 TextEditingController 变化
-    usernameController.addListener(() {
-      username.value = usernameController.text;
-    });
-    passwordController.addListener(() {
-      password.value = passwordController.text;
-    });
-    securityQuestionController.addListener(() {
-      securityQuestion.value = securityQuestionController.text;
-    });
-    securityAnswerController.addListener(() {
-      securityAnswer.value = securityAnswerController.text;
-    });
   }
 
   @override

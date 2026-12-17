@@ -15,6 +15,7 @@ import '../../modules/video_player/views/app_video_player_page.dart';
 import '../../modules/video_player/views/pc_video_player_view.dart';
 import '../../modules/video_player/views/app_components/app_video_feed_tab_bar.dart';
 import '../../modules/video_short_feed/view/short_video_feed_app_view.dart';
+import '../../modules/external_media/view/external_media_app_view.dart';
 import '../../modules/video/video_main/controller/video_main_controller.dart';
 import '../../modules/fileShareServer/views/file_share_server_view.dart';
 import '../../modules/fileMount/views/file_mount_view.dart';
@@ -50,6 +51,7 @@ class AppRoutes {
   static const String appUploadCenter = '/app_upload_center';
   static const String appPhotoBackup = '/app_photo_backup';
   static const String shortVideoFeed = '/short_video_feed';
+  static const String externalMedia = '/external_media';
   static bool _videoPlayerOpening = false;
 
   static List<GetPage> getPages = [
@@ -98,6 +100,7 @@ class AppRoutes {
     ),
     GetPage(name: appPhotoBackup, page: () => const AppPhotoBackupView()),
     GetPage(name: shortVideoFeed, page: () => const ShortVideoFeedAppView()),
+    GetPage(name: externalMedia, page: () => const ExternalMediaAppView()),
     GetPage(
       name: home,
       page: () {
@@ -210,6 +213,10 @@ class AppRoutes {
 
   static void toShortVideoFeed() {
     Get.toNamed(shortVideoFeed);
+  }
+
+  static void toExternalMedia() {
+    Get.toNamed(externalMedia);
   }
 
   static void toHome({Transition transition = Transition.leftToRight}) {

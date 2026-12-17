@@ -172,8 +172,16 @@ String _translateTaskType(String type) {
 
 class _ErrorBanner extends StatelessWidget {
   final String text;
+  final String? actionText;
+  final VoidCallback? onAction;
+  final bool actionBusy;
 
-  const _ErrorBanner({required this.text});
+  const _ErrorBanner({
+    required this.text,
+    this.actionText,
+    this.onAction,
+    this.actionBusy = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -183,18 +191,54 @@ class _ErrorBanner extends StatelessWidget {
         color: Theme.of(context).colorScheme.error,
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.error_outline, color: Colors.white),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              text,
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(color: Colors.white),
-            ),
+          Row(
+            children: [
+              const Icon(Icons.error_outline, color: Colors.white),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  text,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyMedium?.copyWith(color: Colors.white),
+                ),
+              ),
+            ],
           ),
+          if (onAction != null && actionText != null) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: SizedBox(
+                height: 32,
+                child: OutlinedButton.icon(
+                  onPressed: actionBusy ? null : onAction,
+                  icon: actionBusy
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.play_circle_outline, size: 16),
+                  label: Text(
+                    actionText!,
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white70),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

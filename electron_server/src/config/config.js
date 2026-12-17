@@ -50,6 +50,7 @@ const defaultApps = [
   'photo',
   'movie',
   'short_video',
+  'external_media',
   'book',
   'music',
   'note',

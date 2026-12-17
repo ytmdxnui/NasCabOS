@@ -98,6 +98,22 @@ export struct DockerMainPage {
   @Builder
   HeaderActions() {
     Row({ space: 10 }) {
+      if (this.ctrl.dockerAvailable || this.ctrl.dockerStartable) {
+        Button(this.ctrl.dockerAvailable
+          ? L10n.t('docker_stop_service', '停止 Docker')
+          : L10n.t('docker_start_service', '启动 Docker'))
+          .fontSize(13)
+          .fontColor(this.palette().appBarFg)
+          .backgroundColor(Color.Transparent)
+          .border({ width: 1, color: AppTheme.withAlpha(this.palette().appBarFg, 0.35) })
+          .height(32)
+          .padding({ left: 10, right: 10 })
+          .enabled(!this.ctrl.dockerServiceOperating)
+          .opacity(this.ctrl.dockerServiceOperating ? 0.5 : 1)
+          .onClick((): void => {
+            void this.ctrl.toggleDockerService();
+          })
+      }
       BorderedIconButton({
         icon: $r('sys.symbol.arrow_clockwise'),
         // 顶栏为深色 appBar 底色，边框与图标统一使用浅色前景
@@ -115,7 +131,16 @@ export struct DockerMainPage {
     Column() {
       if (this.ctrl.errorText.trim().length > 0) {
         Column() {
-          DockerErrorBanner({ text: this.ctrl.errorText })
+          DockerErrorBanner({
+            text: this.ctrl.errorText,
+            actionText: this.ctrl.dockerStartable
+              ? L10n.t('docker_start_service', '启动 Docker')
+              : '',
+            onAction: (): void => {
+              void this.ctrl.toggleDockerService();
+            },
+            actionBusy: this.ctrl.dockerServiceOperating
+          })
         }
         .margin({ left: 12, right: 12, top: 12 })
         .width('100%')

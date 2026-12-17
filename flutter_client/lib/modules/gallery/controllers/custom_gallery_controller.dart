@@ -34,6 +34,9 @@ class CustomGalleryController extends GetxController {
 
   // UI状态
   final RxBool isControlsVisible = true.obs;
+
+  /// 非阻塞加载提示（例如外链图集在后台解析时显示在画面上方）；为空时不显示。
+  final RxString loadingHint = ''.obs;
   final RxBool isAutoPlaying = false.obs;
   final RxBool isLeftArrowVisible = false.obs;
   final RxBool isRightArrowVisible = false.obs;

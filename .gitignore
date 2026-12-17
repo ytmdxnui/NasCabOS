@@ -10,4 +10,10 @@ yarn.lock
 logs/**/*
 .env
 flutter_client/android/nascabos-pwd-nascab.jks
-electron_server/onnx_models/faces/insightFace/model.onnx
+electron_server/onnx_models/faces/insightFace/model.onnxelectron_server/data_serve_test/
+electron_server/_serve_test.log
+release_out/
+
+electron_server/data_serve_test/
+electron_server/_serve_test.log
+release_out/

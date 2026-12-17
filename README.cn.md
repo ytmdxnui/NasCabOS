@@ -8,12 +8,12 @@
 
 ## 下载安装（两个应用）
 
-发布页：[GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.5-android1.2.9)
+发布页：[GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.6-android1.2.10)
 
 | 应用 | 版本 | 大小 | MD5 | 下载 |
 | --- | --- | --- | --- | --- |
-| Windows 服务端安装包（x64，内置 Web 端） | 1.2.5 | 268,346,201 字节 | `eeb771938d9a3d41c7b75179146e717e` | [下载 exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.5-android1.2.9/NasCabOSServer-Setup-1.2.5-win-x64.exe) |
-| Android 客户端 APK（armv7 + arm64） | 1.2.9+29 | 187,218,430 字节 | `4c0fb93f1a764fc92cf29314e13c038c` | [下载 APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.5-android1.2.9/NasCabOS-Android-1.2.9.apk) |
+| Windows 服务端安装包（x64，内置 Web 端） | 1.2.6 | 311,694,609 字节 | `43f8536b4575ec2d892ecd396fb05569` | [下载 exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.6-android1.2.10/NasCabOSServer-Setup-1.2.6-win-x64.exe) |
+| Android 客户端 APK（armv7 + arm64） | 1.2.10+30 | 187,960,503 字节 | `3a817b1e62cd1f4066466272bb4e7c7f` | [下载 APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.6-android1.2.10/NasCabOS-Android-1.2.10.apk) |
 
 **使用说明**
 
@@ -24,6 +24,18 @@
 ## 自研功能详解
 
 以下为「个人影音短视频版」在个人影音、播放器与短视频方向的自研功能。
+
+### 0. 外链播放 App（本次新功能）
+
+内置「外链播放」App，把外部网站的视频、短视频与图集搬进 NasCab 里统一浏览、播放和下载：
+
+![外链播放 - 图片区](docs/external_media_gallery.png)
+
+- **三个分区**：视频 / 短视频 / 图片；把任意外站地址添加为源即可，解析器自动识别列表页、视频详情页与图集页，并自动跟进站点分页拉取全部内容。
+- **视频智能播放**：HLS 流经本机流代理播放，自动剔除 SSAI 插入的贴片/中插广告段；按主机自动选择最快线路（系统代理 / 直连）并在 6 秒超时内快速切换；播放列表实时重写为标准格式。
+- **图片格式兼容**：AVIF/HEIC 等客户端无法解码的格式由服务端用 sharp 实时转码为 JPEG 并落盘缓存；下载图集时也会在下载过程中就地转码，保存即为 JPG。
+- **图集/视频整包下载**：网格封面下载按钮（带确认弹窗）可把整个图集下载到以图集标题命名的文件夹，或通过 ffmpeg 经流代理把整个视频下载为 mp4（自动去广告、解密 HLS）；后台任务带进度轮询，图集查看器内单张下载与整包共用目录。
+- **源与标签独立**：条目严格按所选源/标签过滤（不再聚合混淆）；空源自动补同步一次；顶栏新增手动刷新按钮，一键拉取最新内容。
 
 ### 1. 短视频随机刷（影视库 & 多标签 App 共用底层）
 

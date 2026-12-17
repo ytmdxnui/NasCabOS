@@ -34,6 +34,8 @@ export class DockerController {
   @Trace status: Record<string, Object> = {};
   @Trace config: Record<string, Object> = {};
   @Trace dockerAvailable: boolean = false;
+  /** 守护进程不可达（可从界面启动），与「Docker 命令未安装」区分 */
+  @Trace dockerStartable: boolean = false;
 
   @Trace loadingOverview: boolean = false;
   @Trace loadingImages: boolean = false;
@@ -77,6 +79,7 @@ export class DockerController {
 
   private applyUnsupportedServerVersion(): void {
     this.dockerAvailable = false;
+    this.dockerStartable = false;
     this.errorText = L10n.t('server_version_too_low',
       '您的服务端版本过低，请升级到最新版本并重新登录后再使用此功能');
     this.clearDockerData();
@@ -202,11 +205,14 @@ export class DockerController {
     const res = await DockerApiService.getStatus();
     if (res.success) {
       this.dockerAvailable = true;
+      this.dockerStartable = false;
       this.status = res.data ?? {};
       this.errorText = '';
     } else {
       this.status = {};
-      this.applyRequestError(res, true);
+      // 守护进程不可达只影响 Docker 数据，不清任务列表/日志，
+      // 否则「启动 Docker」任务提交后无法在任务页跟踪。
+      this.applyRequestError(res, false);
     }
     this.loadingOverview = false;
   }
@@ -319,7 +325,14 @@ export class DockerController {
 
   private applyRequestError(res: DockerApiResult<Object>, clearDockerData: boolean): void {
     this.errorText = this.friendlyErrorMessage(res);
-    if (clearDockerData || this.isDockerAvailabilityError(res)) {
+    const apiErrorKey: string = res.apiErrorKey.trim();
+    const message: string = res.message.trim();
+    if (this.isDockerCommandMissing(apiErrorKey, message)) {
+      this.dockerStartable = false;
+    } else if (this.isDockerUnavailable(apiErrorKey, message)) {
+      this.dockerStartable = true;
+    }
+    if (clearDockerData) {
       this.dockerAvailable = false;
       this.clearDockerData();
     }
