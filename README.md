@@ -8,12 +8,12 @@ This repository is based on the upstream [nascab/NasCabOS](https://github.com/na
 
 ## Download & Install (Two Apps)
 
-Release page: [GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.6-android1.2.10)
+Release page: [GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.7-android1.2.11)
 
 | App | Version | Size | MD5 | Download |
 | --- | --- | --- | --- | --- |
-| Windows Server Installer (x64, built-in Web client) | 1.2.6 | 311,694,609 bytes | `43f8536b4575ec2d892ecd396fb05569` | [Download exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.6-android1.2.10/NasCabOSServer-Setup-1.2.6-win-x64.exe) |
-| Android Client APK (armv7 + arm64) | 1.2.10+30 | 187,960,503 bytes | `3a817b1e62cd1f4066466272bb4e7c7f` | [Download APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.6-android1.2.10/NasCabOS-Android-1.2.10.apk) |
+| Windows Server Installer (x64, built-in Web client) | 1.2.7 | 336,359,479 bytes | `23f08b903454cf6a752c4396281b95a0` | [Download exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.7-android1.2.11/NasCabOSServer-Setup-1.2.7-win-x64.exe) |
+| Android Client APK (armv7 + arm64) | 1.2.11+31 | 187,976,967 bytes | `66fa3569395d9ba55f4e436344fba81a` | [Download APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.7-android1.2.11/NasCabOS-Android-1.2.11.apk) |
 
 **How to use**
 
@@ -34,6 +34,7 @@ A built-in "External Media" app that plays videos, short videos and browses phot
 - **Three zones**: video, short-video and image; add any external site URL as a source, and the parser auto-detects listing pages / video detail pages / photo albums and follows site pagination automatically.
 - **Smart video playback**: HLS streams are played through a local stream proxy that strips SSAI injected ad segments (prefixed/interstitial ads), auto-selects the fastest route (system proxy vs direct) per host with 6-second failover, and rewrites playlists so standard players can consume them.
 - **Image compatibility**: AVIF/HEIC images are transcoded to JPEG by the server (sharp, mozjpeg) on the fly for viewing, with a disk cache; downloaded galleries are converted to JPEG during download as well.
+- **Configurable external proxy**: if the host has no OS-level system proxy (e.g. PAC / browser-extension-only proxy tools), set the proxy address directly in the app settings (with a direct-vs-proxy connectivity test); the server uses it for all external fetching with top priority.
 - **Full gallery/video download**: the grid download button (with a size-confirm dialog) downloads a whole photo gallery into a folder named after the gallery, or an entire video via ffmpeg through the stream proxy (ads stripped, decrypted HLS → mp4). Background task with progress polling; single-image download inside the gallery viewer saves into the same folder.
 - **Independent sources & tags**: entries are filtered strictly by the selected source or tag (no aggregation mixing), empty sources auto-resync once, and the AppBar has a manual refresh button.
 

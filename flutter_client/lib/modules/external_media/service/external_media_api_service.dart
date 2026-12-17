@@ -395,6 +395,44 @@ class ExternalMediaApiService extends BaseApiService {
     return res.success;
   }
 
+  /// 外链代理：读取保存值与服务端检测状态（custom/env/system/effective）
+  Future<Map<String, dynamic>> proxyStatus() async {
+    final res = await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/proxy/get',
+      body: const {},
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+    );
+    if (!res.success || res.data == null) return <String, dynamic>{};
+    return res.data!;
+  }
+
+  /// 外链代理：保存（空串清除），返回 {proxy, saved, custom, env, system, effective}
+  Future<Map<String, dynamic>> setProxy(String proxy) async {
+    final res = await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/proxy/set',
+      body: {'proxy': proxy},
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+    );
+    if (!res.success || res.data == null) return <String, dynamic>{'ok': false};
+    return {'ok': true, ...res.data!};
+  }
+
+  /// 外链代理：连通性测试（直连 vs 代理各请求一次）
+  Future<Map<String, dynamic>> testProxy([String url = '']) async {
+    final res = await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/proxy/test',
+      body: {'url': url},
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+      timeout: const Duration(seconds: 25),
+      maxRetries: 0,
+    );
+    if (!res.success || res.data == null) return <String, dynamic>{};
+    return res.data!;
+  }
+
   Future<Map<String, dynamic>> downloadOne(int id) async {
     final res = await apiPost<Map<String, dynamic>>(
       '/api/video/external_media/download/one',

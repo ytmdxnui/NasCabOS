@@ -620,6 +620,46 @@ class ExternalMediaController {
     }
   }
 
+  /** 外链代理：读取保存值与检测状态 */
+  async proxyGet(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const st = await externalMediaDownloadService.getProxyStatus();
+      return ResponseUtil.success(req, res, st, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.proxyGet]', e && e.message);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
+  /** 外链代理：保存（空值清除），返回规范化地址与最新状态 */
+  async proxySet(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const proxy = await externalMediaDownloadService.setProxy((req.body || {}).proxy);
+      const st = await externalMediaDownloadService.getProxyStatus();
+      return ResponseUtil.success(req, res, { proxy, ...st }, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.proxySet]', e && e.message);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
+  /** 外链代理：连通性测试（直连 vs 代理） */
+  async proxyTest(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const result = await externalMediaDownloadService.testProxy((req.body || {}).url);
+      return ResponseUtil.success(req, res, result, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.proxyTest]', e && e.message);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
   async downloadOne(req, res) {
     try {
       const user = getUser(req);

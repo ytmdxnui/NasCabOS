@@ -104,6 +104,7 @@ class ExternalMediaController extends GetxController {
     unawaited(loadItems());
     unawaited(loadLinks());
     unawaited(loadDownloadRoot());
+    unawaited(loadProxyStatus());
     unawaited(_bootstrapGrid());
   }
 
@@ -736,6 +737,33 @@ class ExternalMediaController extends GetxController {
     if (ok) downloadRoot.value = root;
     return ok;
   }
+
+  // ---------- 外链代理 ----------
+
+  /// 界面保存的自定义代理地址；空表示未配置（走服务端自动检测）
+  final RxString proxySetting = ''.obs;
+  /// 服务端当前生效的代理（含检测结果），用于设置界面展示诊断
+  final RxString proxyEffective = ''.obs;
+  final RxString proxySystemDetected = ''.obs;
+
+  Future<void> loadProxyStatus() async {
+    final st = await ExternalMediaApiService.instance.proxyStatus();
+    if (st.isEmpty) return;
+    proxySetting.value = (st['saved'] ?? '').toString();
+    proxyEffective.value = (st['effective'] ?? '').toString();
+    proxySystemDetected.value = (st['system'] ?? '').toString();
+  }
+
+  Future<bool> setProxy(String proxy) async {
+    final res = await ExternalMediaApiService.instance.setProxy(proxy);
+    if (res['ok'] != true) return false;
+    proxySetting.value = (res['proxy'] ?? '').toString();
+    proxyEffective.value = (res['effective'] ?? '').toString();
+    return true;
+  }
+
+  Future<Map<String, dynamic>> testProxy([String url = '']) =>
+      ExternalMediaApiService.instance.testProxy(url);
 
   /// 下载整条内容（图集整包 / 视频 / 单图）到 NAS：启动后台任务并轮询至完成，
   /// 完成后同步网格条目的下载状态，返回 {ok, path, count}。

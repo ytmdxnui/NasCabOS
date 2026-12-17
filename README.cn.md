@@ -8,12 +8,12 @@
 
 ## 下载安装（两个应用）
 
-发布页：[GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.6-android1.2.10)
+发布页：[GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.7-android1.2.11)
 
 | 应用 | 版本 | 大小 | MD5 | 下载 |
 | --- | --- | --- | --- | --- |
-| Windows 服务端安装包（x64，内置 Web 端） | 1.2.6 | 311,694,609 字节 | `43f8536b4575ec2d892ecd396fb05569` | [下载 exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.6-android1.2.10/NasCabOSServer-Setup-1.2.6-win-x64.exe) |
-| Android 客户端 APK（armv7 + arm64） | 1.2.10+30 | 187,960,503 字节 | `3a817b1e62cd1f4066466272bb4e7c7f` | [下载 APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.6-android1.2.10/NasCabOS-Android-1.2.10.apk) |
+| Windows 服务端安装包（x64，内置 Web 端） | 1.2.7 | 336,359,479 字节 | `23f08b903454cf6a752c4396281b95a0` | [下载 exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.7-android1.2.11/NasCabOSServer-Setup-1.2.7-win-x64.exe) |
+| Android 客户端 APK（armv7 + arm64） | 1.2.11+31 | 187,976,967 字节 | `66fa3569395d9ba55f4e436344fba81a` | [下载 APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.7-android1.2.11/NasCabOS-Android-1.2.11.apk) |
 
 **使用说明**
 
@@ -34,6 +34,7 @@
 - **三个分区**：视频 / 短视频 / 图片；把任意外站地址添加为源即可，解析器自动识别列表页、视频详情页与图集页，并自动跟进站点分页拉取全部内容。
 - **视频智能播放**：HLS 流经本机流代理播放，自动剔除 SSAI 插入的贴片/中插广告段；按主机自动选择最快线路（系统代理 / 直连）并在 6 秒超时内快速切换；播放列表实时重写为标准格式。
 - **图片格式兼容**：AVIF/HEIC 等客户端无法解码的格式由服务端用 sharp 实时转码为 JPEG 并落盘缓存；下载图集时也会在下载过程中就地转码，保存即为 JPG。
+- **外链代理可配置**：主机未开启系统级代理（如 PAC / 浏览器插件模式）时，可直接在 App 设置里填写代理地址（带「直连 vs 代理」连通性测试），服务端解析外站时最高优先使用。
 - **图集/视频整包下载**：网格封面下载按钮（带确认弹窗）可把整个图集下载到以图集标题命名的文件夹，或通过 ffmpeg 经流代理把整个视频下载为 mp4（自动去广告、解密 HLS）；后台任务带进度轮询，图集查看器内单张下载与整包共用目录。
 - **源与标签独立**：条目严格按所选源/标签过滤（不再聚合混淆）；空源自动补同步一次；顶栏新增手动刷新按钮，一键拉取最新内容。
 

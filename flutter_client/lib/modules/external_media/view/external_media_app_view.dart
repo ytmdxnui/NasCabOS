@@ -260,6 +260,22 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
                 unawaited(_editDownloadRoot());
               },
             ),
+            ListTile(
+              leading: const Icon(Icons.network_check),
+              title: Text('external_media_proxy'.tr),
+              subtitle: Obx(() => Text(
+                    ctrl.proxySetting.value.isEmpty
+                        ? 'external_media_proxy_auto'.tr
+                        : ctrl.proxySetting.value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12),
+                  )),
+              onTap: () {
+                Get.back();
+                unawaited(_editProxy());
+              },
+            ),
           ],
         ),
       ),
@@ -1595,6 +1611,78 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
     if (ok == true && c.text.trim().isNotEmpty) {
       final saved = await ctrl.setDownloadRoot(c.text.trim());
       ToastUtil.show(saved ? 'external_media_root_saved'.tr : 'operation_failed'.tr);
+    }
+  }
+
+  /// 编辑外链代理地址：填 NAS 上代理监听地址（如 127.0.0.1:7890），空=自动检测；
+  /// 支持一键测试「直连 vs 代理」连通性，便于定位解析失败原因。
+  Future<void> _editProxy() async {
+    final c = TextEditingController(text: ctrl.proxySetting.value);
+    final testing = false.obs;
+    final testResult = ''.obs;
+    final resultColor = Colors.red.obs;
+    Future<void> runTest() async {
+      testing.value = true;
+      testResult.value = '';
+      final st = await ctrl.testProxy();
+      final d = st['direct'] as Map<String, dynamic>? ?? const {};
+      final p = st['proxy'] as Map<String, dynamic>? ?? const {};
+      String line(String name, Map<String, dynamic> r) {
+        if (r.isEmpty) return '$name: -';
+        if (r['ok'] == true) return '$name: OK(${r['status']} ${r['ms']}ms)';
+        return '$name: ${'external_media_proxy_test_fail'.tr}(${r['error'] ?? ''})';
+      }
+      final dOk = d['ok'] == true;
+      final pOk = p['ok'] == true;
+      testResult.value = '${line('Direct', d)}\n${line('Proxy', p)}';
+      resultColor.value = (dOk || pOk) ? Colors.green : Colors.red;
+      testing.value = false;
+    }
+    final ok = await Get.dialog<bool>(
+      AlertDialog(
+        title: Text('external_media_proxy'.tr),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(controller: c, decoration: InputDecoration(
+              hintText: 'external_media_proxy_hint'.tr,
+              border: const OutlineInputBorder())),
+            const SizedBox(height: 6),
+            Text('external_media_proxy_desc'.tr,
+                style: const TextStyle(fontSize: 12)),
+            if (ctrl.proxySystemDetected.value.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text('external_media_proxy_detected'
+                      .trParams({'proxy': ctrl.proxySystemDetected.value}),
+                  style: const TextStyle(fontSize: 12, color: Colors.grey)),
+            ],
+            const SizedBox(height: 8),
+            Obx(() => TextButton.icon(
+                  onPressed: testing.value ? null : () => unawaited(runTest()),
+                  icon: testing.value
+                      ? const SizedBox(width: 14, height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.network_ping, size: 18),
+                  label: Text(testing.value
+                      ? 'external_media_proxy_testing'.tr
+                      : 'external_media_proxy_test'.tr),
+                )),
+            Obx(() => testResult.value.isEmpty
+                ? const SizedBox.shrink()
+                : Text(testResult.value,
+                    style: TextStyle(fontSize: 12, color: resultColor.value))),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Get.back(result: false), child: Text('cancel'.tr)),
+          TextButton(onPressed: () => Get.back(result: true), child: Text('save'.tr)),
+        ],
+      ),
+    );
+    if (ok == true) {
+      final saved = await ctrl.setProxy(c.text.trim());
+      ToastUtil.show(saved ? 'external_media_proxy_saved'.tr : 'operation_failed'.tr);
     }
   }
 

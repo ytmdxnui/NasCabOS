@@ -95,6 +95,9 @@ router.post('/external_media/download/start', authenticateJWT, externalMediaCont
 router.post('/external_media/download/image', authenticateJWT, externalMediaController.downloadImage);
 router.post('/external_media/download/favorites', authenticateJWT, externalMediaController.downloadFavorites);
 router.post('/external_media/download/task', authenticateJWT, externalMediaController.downloadTask);
+router.post('/external_media/proxy/get', authenticateJWT, externalMediaController.proxyGet);
+router.post('/external_media/proxy/set', authenticateJWT, externalMediaController.proxySet);
+router.post('/external_media/proxy/test', authenticateJWT, externalMediaController.proxyTest);
 
 // 「不喜爱」标记（与「喜爱」互斥）与管理员统计/批量删除
 router.post('/dislike/add', authenticateJWT, videoDislikeController.add);

@@ -19,6 +19,38 @@ const { HttpsProxyAgent } = require('https-proxy-agent');
  */
 
 let _cached = { at: 0, url: '' };
+// 界面里手动配置的外链代理（external_media_proxy），优先级最高；空字符串表示未配置
+let _customProxy = '';
+
+/** 设置/清除自定义代理地址；会清空检测缓存与各主机路由记忆。 */
+function setCustomProxy(raw) {
+  _customProxy = _normalizeProxy(raw);
+  _cached = { at: 0, url: '' };
+  _routeCache.clear();
+  return _customProxy;
+}
+
+function getCustomProxy() {
+  return _customProxy;
+}
+
+/** 启动时从配置表恢复自定义代理（由 controller 在初始化时调用）。 */
+function initCustomProxy(raw) {
+  _customProxy = _normalizeProxy(raw);
+  return _customProxy;
+}
+
+/** 当前生效的代理地址（自定义 > 环境变量 > Windows 系统代理），以及三处检测值，便于界面诊断。 */
+function proxyStatus() {
+  const envProxy = _normalizeProxy(_fromEnv());
+  const systemProxy = process.platform === 'win32' ? _normalizeProxy(_fromWindowsRegistry()) : '';
+  return {
+    custom: _customProxy,
+    env: envProxy,
+    system: systemProxy,
+    effective: _customProxy || envProxy || systemProxy,
+  };
+}
 
 function _fromEnv() {
   const env = process.env || {};
@@ -76,6 +108,7 @@ function _fromWindowsRegistry() {
 }
 
 function getSystemProxyUrl() {
+  if (_customProxy) return _customProxy;
   const envProxy = _normalizeProxy(_fromEnv());
   if (envProxy) return envProxy;
   const now = Date.now();
@@ -177,6 +210,10 @@ function requestOptionsFor(targetUrl, extra = {}) {
 }
 
 module.exports = {
+  setCustomProxy,
+  getCustomProxy,
+  initCustomProxy,
+  proxyStatus,
   getSystemProxyUrl,
   getProxyAgentForUrl,
   requestOptionsFor,

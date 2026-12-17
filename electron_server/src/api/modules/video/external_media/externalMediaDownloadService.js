@@ -21,6 +21,7 @@ const ffmpegPath = require('../../../../libsPath/ffmpegPath');
 const sharpConfigured = require('../../../../utils/sharpConfigured');
 
 const CONFIG_KEY_ROOT = 'external_media_download_root';
+const CONFIG_KEY_PROXY = 'external_media_proxy';
 const CONFIG_KEY_TASK_PREFIX = 'external_media_dl_task_';
 const DEFAULT_TIMEOUT_MS = 300000;
 const MAX_REDIRECTS = 5;
@@ -803,6 +804,66 @@ class ExternalMediaDownloadService {
     return value;
   }
 
+  // ---------- 外链代理配置（服务级，uid=0 全局） ----------
+
+  /** 服务启动时恢复自定义代理到网络工具。 */
+  async initProxy() {
+    try {
+      const saved = await tableConfig.getConfigByKey(CONFIG_KEY_PROXY, 0);
+      netUtil.initCustomProxy(saved || '');
+    } catch (_) {}
+  }
+
+  /** 读取代理配置与当前检测状态。 */
+  async getProxyStatus() {
+    let saved = '';
+    try {
+      saved = String(await tableConfig.getConfigByKey(CONFIG_KEY_PROXY, 0) || '').trim();
+    } catch (_) {}
+    netUtil.initCustomProxy(saved);
+    const st = netUtil.proxyStatus();
+    return { saved, ...st };
+  }
+
+  /** 保存代理配置；空值表示清除。返回规范化后的地址。 */
+  async setProxy(raw) {
+    const value = netUtil.setCustomProxy(String(raw || '').trim());
+    await tableConfig.setConfigByKey(CONFIG_KEY_PROXY, value, 0);
+    return value;
+  }
+
+  /** 连通性测试：对目标地址分别走直连与代理各请求一次，返回两条路由的结果。 */
+  async testProxy(targetUrl) {
+    const url = String(targetUrl || '').trim() || 'https://www.gstatic.com/generate_204';
+    async function once(route) {
+      const t0 = Date.now();
+      return new Promise(resolve => {
+        let settled = false;
+        const done = r => { if (!settled) { settled = true; resolve(r); } };
+        try {
+          const u = new URL(url);
+          const mod = u.protocol === 'http:' ? http : https;
+          const req = mod.request(u, {
+            method: 'GET',
+            timeout: 8000,
+            headers: { 'User-Agent': 'Mozilla/5.0', Connection: 'close' },
+            ...netUtil.requestOptionsForRoute(url, route),
+          }, res => {
+            res.resume();
+            done({ route, ok: res.statusCode >= 200 && res.statusCode < 400, status: res.statusCode, ms: Date.now() - t0 });
+          });
+          req.on('timeout', () => { try { req.destroy(new Error('timeout')); } catch (_) {} });
+          req.on('error', e => done({ route, ok: false, error: e.message, ms: Date.now() - t0 }));
+          req.end();
+        } catch (e) {
+          done({ route, ok: false, error: e.message, ms: Date.now() - t0 });
+        }
+      });
+    }
+    const [direct, proxy] = await Promise.all([once('direct'), once('proxy')]);
+    return { url, direct, proxy };
+  }
+
   /** 单条下载（同步）：落盘后更新 DB，返回 {ok, path, count, total} */
   async downloadOne(user, row) {
     const uid = _getUid(user);
@@ -911,4 +972,8 @@ class ExternalMediaDownloadService {
   }
 }
 
-module.exports = new ExternalMediaDownloadService();
+const externalMediaDownloadService = new ExternalMediaDownloadService();
+module.exports = externalMediaDownloadService;
+
+// 服务加载即恢复已保存的外链代理配置（异步，不阻塞启动）
+Promise.resolve(externalMediaDownloadService.initProxy()).catch(() => {});
