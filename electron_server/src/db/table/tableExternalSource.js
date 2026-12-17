@@ -39,6 +39,8 @@ class tableExternalSource {
         table.integer('page_certain').defaultTo(0);
         // 顺序翻页进度：下一个要抓取的页码（0=未开始，首次按 1 处理；到底后回到 1 循环）
         table.integer('page_next').defaultTo(0);
+        // 缓存的分页 URL 模板（探测一次后复用，省去每次同步都抓首页探测的耗时）
+        table.string('page_template', 500).defaultTo('');
         table.datetime('ctime');
         table.datetime('mtime');
       });
@@ -73,6 +75,9 @@ class tableExternalSource {
     }
     if (!names.has('page_next')) {
       toAdd.push({ name: 'page_next', add: t => t.integer('page_next').defaultTo(0) });
+    }
+    if (!names.has('page_template')) {
+      toAdd.push({ name: 'page_template', add: t => t.string('page_template', 500).defaultTo('') });
     }
     if (toAdd.length > 0) {
       await knex.schema.alterTable(this.tableName, table => {

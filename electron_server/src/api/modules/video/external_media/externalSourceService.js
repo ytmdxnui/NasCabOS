@@ -264,22 +264,28 @@ class ExternalSourceService {
     }
 
     // 抓首页：探测分页模板与总页数（确定性判定）
-    let template = '';
+    // 优先用缓存的 page_template（上次探测结果），省去每次同步都抓一遍首页的耗时
+    let template = _str(row.page_template);
+    const templateCached = !!template;
     let maxPage = _toInt(row.page_max);
     let certain = _toInt(row.page_certain) === 1;
     let page1Html = '';
-    try {
-      const p1 = await externalPageScraper.fetchPage(listUrl, {});
-      if (p1 && p1.html) {
-        page1Html = p1.html;
-        const det = externalPageScraper.detectPagination(page1Html, p1.finalUrl || listUrl);
-        if (det.template) template = det.template;
-        if (det.certain) {
-          certain = true;
-          maxPage = det.total;
+    let reprobed = false;
+    const probePage1 = async () => {
+      try {
+        const p1 = await externalPageScraper.fetchPage(listUrl, {});
+        if (p1 && p1.html) {
+          page1Html = p1.html;
+          const det = externalPageScraper.detectPagination(page1Html, p1.finalUrl || listUrl);
+          if (det.template) template = det.template;
+          if (det.certain) {
+            certain = true;
+            maxPage = det.total;
+          }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    };
+    if (!template) await probePage1();
     if (!certain && maxPage <= 0) maxPage = 50; // 无法确定总页数时的默认随机上限
     if (!certain && maxPage > 500) maxPage = 500; // 估计值防失控
 
@@ -294,12 +300,25 @@ class ExternalSourceService {
       const n = randInt(1, maxPage);
       let html = '';
       if (n === 1) {
+        if (!page1Html) await probePage1();
         html = page1Html;
       } else if (template) {
         try {
           const p = await externalPageScraper.fetchPage(externalPageScraper.pageUrlFromTemplate(template, n), {});
           html = p && p.html ? p.html : '';
         } catch (_) {}
+        // 缓存模板可能已失效（站点改版）：重新探测一次再重试当前页
+        if (!html && templateCached && !reprobed) {
+          reprobed = true;
+          template = '';
+          await probePage1();
+          if (template) {
+            try {
+              const p2 = await externalPageScraper.fetchPage(externalPageScraper.pageUrlFromTemplate(template, n), {});
+              html = p2 && p2.html ? p2.html : '';
+            } catch (_) {}
+          }
+        }
       }
       const entries = html ? externalPageScraper.parseListing(html, listUrl) : [];
       if (!entries.length) {
@@ -339,6 +358,7 @@ class ExternalSourceService {
       .update({
         page_max: maxPage,
         page_certain: certain ? 1 : 0,
+        page_template: template ? String(template).slice(0, 500) : '',
         sync_status: syncStatus,
         sync_error: syncError,
         last_sync_at: new Date(),
@@ -374,23 +394,28 @@ class ExternalSourceService {
       return { added: 0, skipped: 0, page: 0, page_max: 0, error: 'no_url' };
     }
 
-    // 抓首页：探测分页模板与总页数（与 syncRandom 同逻辑）
-    let template = '';
+    // 抓首页：探测分页模板与总页数（与 syncRandom 同逻辑，优先用缓存的 page_template）
+    let template = _str(row.page_template);
+    const templateCached = !!template;
     let maxPage = _toInt(row.page_max);
     let certain = _toInt(row.page_certain) === 1;
     let page1Html = '';
-    try {
-      const p1 = await externalPageScraper.fetchPage(listUrl, {});
-      if (p1 && p1.html) {
-        page1Html = p1.html;
-        const det = externalPageScraper.detectPagination(page1Html, p1.finalUrl || listUrl);
-        if (det.template) template = det.template;
-        if (det.certain) {
-          certain = true;
-          maxPage = det.total;
+    let reprobed = false;
+    const probePage1 = async () => {
+      try {
+        const p1 = await externalPageScraper.fetchPage(listUrl, {});
+        if (p1 && p1.html) {
+          page1Html = p1.html;
+          const det = externalPageScraper.detectPagination(page1Html, p1.finalUrl || listUrl);
+          if (det.template) template = det.template;
+          if (det.certain) {
+            certain = true;
+            maxPage = det.total;
+          }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    };
+    if (!template) await probePage1();
     if (!certain && maxPage <= 0) maxPage = 50;
     if (!certain && maxPage > 500) maxPage = 500;
 
@@ -404,12 +429,25 @@ class ExternalSourceService {
       if (template && n > maxPage) n = 1; // 到底回到第 1 页循环
       let html = '';
       if (n === 1) {
+        if (!page1Html) await probePage1();
         html = page1Html;
       } else if (template) {
         try {
           const p = await externalPageScraper.fetchPage(externalPageScraper.pageUrlFromTemplate(template, n), {});
           html = p && p.html ? p.html : '';
         } catch (_) {}
+        // 缓存模板可能已失效（站点改版）：重新探测一次再重试当前页
+        if (!html && templateCached && !reprobed) {
+          reprobed = true;
+          template = '';
+          await probePage1();
+          if (template && n > 1) {
+            try {
+              const p2 = await externalPageScraper.fetchPage(externalPageScraper.pageUrlFromTemplate(template, n), {});
+              html = p2 && p2.html ? p2.html : '';
+            } catch (_) {}
+          }
+        }
       } else {
         break; // 站点没有可识别的分页模板：无法顺序翻页
       }
@@ -450,6 +488,7 @@ class ExternalSourceService {
         page_next: nextPage,
         page_max: maxPage,
         page_certain: certain ? 1 : 0,
+        page_template: template ? String(template).slice(0, 500) : '',
         sync_status: syncStatus,
         sync_error: syncError,
         last_sync_at: new Date(),

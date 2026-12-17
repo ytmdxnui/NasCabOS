@@ -78,10 +78,12 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
 
   /// 滚动到底且本地没有更多内容时：自动按当前模式拉新内容
   /// （顺序模式=按站点分页继续往下抓；随机模式=随机选页拉取）。
+  /// 仅在选中了源/标签时触发（有明确的"当前源"）；未选中时不做站点同步。
   /// 持续重试而不是失败一次就停：每轮最多 8 次、间隔 4 秒，
   /// 拉到新内容立即结束（网格自动刷新）；用户滚离底部/切换分区也立即结束。
   Future<void> _autoSyncAtBottom() async {
     if (_bottomSyncing) return;
+    if (_sourceFilterId <= 0) return; // 未选中源/标签：不自动拉站点
     if (ctrl.gridHasMore.value || ctrl.gridLoading.value) return;
     if (ctrl.activeZone.value == ExternalZone.short) return; // 短视频区有自己的无限刷
     _bottomSyncing = true;
@@ -125,11 +127,21 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
     }());
   }
 
-  /// 主界面右上角手动刷新：顺序模式下重新同步源站点（真正重新拉取，
-  /// 服务端重新解析源地址抓新内容），随机模式下随机选页拉新内容。
-  /// 指定了源过滤时只刷新该源/标签，否则当前分区全部顶层源各拉一次。
+  /// 主界面右上角手动刷新：只刷新当前选中的源/标签（按当前模式拉取站点新内容）；
+  /// 未选中源/标签时只快速重读本地列表，不做任何站点同步（避免全量刷新拖很久）。
+  /// 随机模式=在源的页面范围内随机选页拉新内容；顺序模式=按站点分页继续往下抓。
   Future<void> _manualRefresh() async {
     if (ctrl.gridLoading.value || ctrl.syncingSources.value) return;
+    if (_sourceFilterId <= 0) {
+      // 没有选中源/标签：无"当前源"可拉，只重读本地库（毫秒级）
+      await ctrl.loadGrid(refresh: true);
+      if (!mounted) return;
+      if (ctrl.activeZone.value == ExternalZone.short) return;
+      ToastUtil.show(
+        'external_media_refreshed'.trParams({'count': '${ctrl.gridItems.length}'}),
+      );
+      return;
+    }
     if (ctrl.randomMode.value) {
       final res = await ctrl.syncRandomBatch(_sourceFilterId);
       if (!mounted) return;
@@ -196,11 +208,20 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
                       .tr);
                 },
               )),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: 'refresh'.tr,
-            onPressed: () => unawaited(_manualRefresh()),
-          ),
+          Obx(() => IconButton(
+                // 同步进行中立即显示转圈并禁点，给出明确"正在刷新"反馈
+                icon: ctrl.syncingSources.value
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2.4),
+                      )
+                    : const Icon(Icons.refresh),
+                tooltip: 'refresh'.tr,
+                onPressed: ctrl.syncingSources.value
+                    ? null
+                    : () => unawaited(_manualRefresh()),
+              )),
           IconButton(
             icon: const Icon(Icons.settings_outlined),
             tooltip: 'external_media_settings'.tr,

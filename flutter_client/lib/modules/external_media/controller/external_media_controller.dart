@@ -645,7 +645,28 @@ class ExternalMediaController extends GetxController {
     }
   }
 
+  /// 并发执行任务（单 isolate 内安全）：limit 个 worker 从队列取活干，
+  /// 用于多源同步并行提速。
+  Future<void> _runParallel<T>(
+    List<T> items,
+    int limit,
+    Future<void> Function(T item) task,
+  ) async {
+    if (items.isEmpty) return;
+    var next = 0;
+    Future<void> worker() async {
+      while (next < items.length) {
+        final idx = next++;
+        await task(items[idx]);
+      }
+    }
+    await Future.wait(
+      List.generate(limit.clamp(1, items.length).toInt(), (_) => worker()),
+    );
+  }
+
   /// 随机刷新：指定源过滤时只随机该源/标签；否则当前分区全部顶层源各随机一页。
+  /// 多源并发 3 路同步（每个源本身要抓 2 个页面，串行多源会拖很久）。
   /// 返回 {added, pages}：新增条数与实际抓到的页码列表。
   /// 仅在拉到新内容时重载网格，避免无新内容时界面闪一下、滚动位置被顶回顶部。
   Future<Map<String, dynamic>> syncRandomBatch(int? sourceFilterId) async {
@@ -656,6 +677,8 @@ class ExternalMediaController extends GetxController {
     try {
       List<ExternalSource> targets;
       if (sourceFilterId != null && sourceFilterId > 0) {
+        // 源列表可能尚未加载：先确保加载，再按过滤 ID 取目标
+        if (!sources.any((s) => s.id == sourceFilterId)) await loadSources();
         targets = sources.where((s) => s.id == sourceFilterId).toList();
       } else {
         final zone = activeZone.value;
@@ -663,14 +686,14 @@ class ExternalMediaController extends GetxController {
             .where((s) => s.isRoot && s.zone == zone && s.urls.isNotEmpty)
             .toList();
       }
-      for (final t in targets) {
+      await _runParallel(targets, 3, (t) async {
         final res = await ExternalMediaApiService.instance.syncSourceRandom(t.id);
         if (res['ok'] == true) {
           totalAdded += (res['added'] is int) ? res['added'] as int : 0;
           final p = (res['page'] is int) ? res['page'] as int : 0;
           if (p > 0) pages.add(p);
         }
-      }
+      });
       if (totalAdded > 0) {
         await Future.wait([loadSources(), loadGrid(refresh: true)]);
       }
@@ -692,6 +715,8 @@ class ExternalMediaController extends GetxController {
     try {
       List<ExternalSource> targets;
       if (sourceFilterId != null && sourceFilterId > 0) {
+        // 源列表可能尚未加载：先确保加载，再按过滤 ID 取目标
+        if (!sources.any((s) => s.id == sourceFilterId)) await loadSources();
         targets = sources.where((s) => s.id == sourceFilterId).toList();
       } else {
         final zone = activeZone.value;
@@ -699,13 +724,12 @@ class ExternalMediaController extends GetxController {
             .where((s) => s.isRoot && s.zone == zone && s.urls.isNotEmpty)
             .toList();
       }
-      for (final t in targets) {
+      await _runParallel(targets, 3, (t) async {
         final res = await ExternalMediaApiService.instance.syncSourceNext(t.id);
         if (res['ok'] == true) {
           totalAdded += (res['added'] is int) ? res['added'] as int : 0;
         }
-      }
-      if (totalAdded > 0) {
+      });      if (totalAdded > 0) {
         await Future.wait([loadSources(), loadGrid(refresh: true)]);
       }
     } finally {
