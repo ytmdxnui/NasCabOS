@@ -34,6 +34,9 @@ class tableExternalSource {
         table.integer('sync_status').defaultTo(0);
         table.string('sync_error', 1000).nullable();
         table.datetime('last_sync_at');
+        // 随机翻页：page_max=已知/估计的最大页数（0=未探测）；page_certain=1 表示站点分页条明确给出了总页数
+        table.integer('page_max').defaultTo(0);
+        table.integer('page_certain').defaultTo(0);
         table.datetime('ctime');
         table.datetime('mtime');
       });
@@ -59,6 +62,12 @@ class tableExternalSource {
     }
     if (!names.has('last_sync_at')) {
       toAdd.push({ name: 'last_sync_at', add: t => t.datetime('last_sync_at') });
+    }
+    if (!names.has('page_max')) {
+      toAdd.push({ name: 'page_max', add: t => t.integer('page_max').defaultTo(0) });
+    }
+    if (!names.has('page_certain')) {
+      toAdd.push({ name: 'page_certain', add: t => t.integer('page_certain').defaultTo(0) });
     }
     if (toAdd.length > 0) {
       await knex.schema.alterTable(this.tableName, table => {

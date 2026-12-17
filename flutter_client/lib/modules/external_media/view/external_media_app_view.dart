@@ -95,8 +95,21 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
 
   /// 主界面右上角手动刷新：重新拉源列表与当前分区/过滤下的内容，
   /// 空内容时顺带补偿同步未成功/未解析的源，并给出条数提示。
+  /// 随机模式下改为在源的页面范围内随机选页拉新内容。
   Future<void> _manualRefresh() async {
-    if (ctrl.gridLoading.value) return;
+    if (ctrl.gridLoading.value || ctrl.syncingSources.value) return;
+    if (ctrl.randomMode.value) {
+      final res = await ctrl.syncRandomBatch(_sourceFilterId);
+      if (!mounted) return;
+      if (ctrl.activeZone.value == ExternalZone.short) return;
+      final added = (res['added'] is int) ? res['added'] as int : 0;
+      final pages = (res['pages'] as List?) ?? const [];
+      final pageStr = pages.isEmpty ? '' : ' (${pages.map((p) => 'P$p').join(',')})';
+      ToastUtil.show(
+        'external_media_random_done'.trParams({'count': '$added', 'pages': pageStr}),
+      );
+      return;
+    }
     await ctrl.loadSources();
     if (!mounted) return;
     await _refreshGrid(forceSyncWhenEmpty: true);
@@ -138,6 +151,21 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
           onPressed: () => AppRoutes.toHome(),
         ),
         actions: [
+          Obx(() => IconButton(
+                icon: Icon(ctrl.randomMode.value
+                    ? Icons.shuffle
+                    : Icons.format_list_numbered),
+                tooltip: ctrl.randomMode.value
+                    ? 'external_media_mode_random'.tr
+                    : 'external_media_mode_order'.tr,
+                onPressed: () {
+                  ctrl.randomMode.value = !ctrl.randomMode.value;
+                  ToastUtil.show((ctrl.randomMode.value
+                          ? 'external_media_mode_random_on'
+                          : 'external_media_mode_order_on')
+                      .tr);
+                },
+              )),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'refresh'.tr,

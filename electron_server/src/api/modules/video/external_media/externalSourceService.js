@@ -5,6 +5,7 @@ const dbUtil = require('../../../../db/dbUtil');
 const tableExternalSource = require('../../../../db/table/tableExternalSource');
 const tableExternalMedia = require('../../../../db/table/tableExternalMedia');
 const externalMediaService = require('./externalMediaService');
+const externalPageScraper = require('./externalPageScraper');
 const Logger = require('../../../../utils/logger');
 
 const VALID_ZONES = new Set(['image', 'video', 'short']);
@@ -84,6 +85,9 @@ function _rowToSource(r) {
     sync_status: _toInt(r.sync_status),
     sync_error: _str(r.sync_error),
     last_sync_at: r.last_sync_at || null,
+    // 随机翻页参数：page_max=最大页数（0=未探测）；page_certain=1 表示站点明确给出总页数
+    page_max: _toInt(r.page_max),
+    page_certain: _toInt(r.page_certain),
   };
 }
 
@@ -233,6 +237,118 @@ class ExternalSourceService {
       skipped: info.skipped,
       total: info.total,
       sync_error: syncError || '',
+    };
+  }
+
+  /** 随机页同步：在源的页面范围内随机选一页抓取入库。
+   * 范围参数（每个源/标签各自维护）：
+   *  - page_max：最大页数。站点分页条能明确给出总页数 → page_certain=1（确定性，范围内随机）；
+   *    给不出 → 用估计值（默认 50），随机命中有效页后按 +1~2 外扩浮动；
+   *  - 随机页越界（0 条内容）→ 范围缩小到 n-1 后重新随机，避免反复落在超界页上。 */
+  async syncRandom(user, id) {
+    await ensureSchema();
+    const uid = _getUid(user);
+    const rowId = _toInt(id);
+    if (!uid || !rowId) return null;
+    const knex = _knex();
+    const row = await knex(tableExternalSource.tableName).where({ uid, id: rowId }).first().catch(() => null);
+    if (!row) return null;
+    const zone = _zone(row.zone);
+    const name = _str(row.name);
+    const urls = _parseUrls(row.urls);
+    const listUrl = urls[0] || '';
+    if (!listUrl) {
+      return { added: 0, skipped: 0, page: 0, page_max: 0, page_certain: 0, error: 'no_url' };
+    }
+
+    // 抓首页：探测分页模板与总页数（确定性判定）
+    let template = '';
+    let maxPage = _toInt(row.page_max);
+    let certain = _toInt(row.page_certain) === 1;
+    let page1Html = '';
+    try {
+      const p1 = await externalPageScraper.fetchPage(listUrl, {});
+      if (p1 && p1.html) {
+        page1Html = p1.html;
+        const det = externalPageScraper.detectPagination(page1Html, p1.finalUrl || listUrl);
+        if (det.template) template = det.template;
+        if (det.certain) {
+          certain = true;
+          maxPage = det.total;
+        }
+      }
+    } catch (_) {}
+    if (!certain && maxPage <= 0) maxPage = 50; // 无法确定总页数时的默认随机上限
+    if (!certain && maxPage > 500) maxPage = 500; // 估计值防失控
+
+    const randInt = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
+    let added = 0;
+    let skipped = 0;
+    let usedPage = 0;
+    let error = '';
+    for (let attempt = 0; attempt < 3 && !usedPage; attempt++) {
+      const n = randInt(1, maxPage);
+      let html = '';
+      if (n === 1) {
+        html = page1Html;
+      } else if (template) {
+        try {
+          const p = await externalPageScraper.fetchPage(externalPageScraper.pageUrlFromTemplate(template, n), {});
+          html = p && p.html ? p.html : '';
+        } catch (_) {}
+      }
+      const entries = html ? externalPageScraper.parseListing(html, listUrl) : [];
+      if (!entries.length) {
+        // 越界页：缩小范围重新随机（确定性判断错的也降级为浮动估计）
+        if (n > 1) {
+          maxPage = Math.max(1, n - 1);
+          certain = false;
+        }
+        continue;
+      }
+      // 把「随机页 URL」整页交给统一导入器展开（与源同步同路径：列表页只存标题+封面，
+      // 详情点开再解析，避免逐条探测详情页拖慢刷新）；n=1 用源地址本身
+      const pageUrl =
+        n === 1 ? listUrl : externalPageScraper.pageUrlFromTemplate(template, n);
+      try {
+        const res = await externalMediaService.importUrls(
+          { id: uid, username: '' },
+          { urls: [{ url: pageUrl, name, title: '', zone, source_id: rowId, origin_url: listUrl, zone_auto: true }] },
+        );
+        added = _toInt(res && res.added);
+        skipped = _toInt(res && res.skipped);
+        usedPage = n;
+      } catch (e) {
+        error = String((e && e.message) || e).slice(0, 300);
+        Logger.warn('[externalSource.syncRandom] import failed:', error);
+      }
+      // 在当前边界上仍拉到内容 → 站点在增长，范围外扩 1~2 页（仅浮动估计模式）
+      if (!certain && usedPage >= maxPage) {
+        maxPage = Math.min(2000, maxPage + randInt(1, 2));
+      }
+    }
+
+    const syncStatus = error ? 2 : (added > 0 || skipped > 0 ? 1 : 2);
+    const syncError = syncStatus === 2 ? (error || 'no_items_imported') : null;
+    await knex(tableExternalSource.tableName)
+      .where({ uid, id: rowId })
+      .update({
+        page_max: maxPage,
+        page_certain: certain ? 1 : 0,
+        sync_status: syncStatus,
+        sync_error: syncError,
+        last_sync_at: new Date(),
+      })
+      .catch(() => {});
+    const updated = await knex(tableExternalSource.tableName).where({ uid, id: rowId }).first().catch(() => null);
+    return {
+      source: updated ? _rowToSource(updated) : null,
+      added,
+      skipped,
+      page: usedPage,
+      page_max: maxPage,
+      page_certain: certain ? 1 : 0,
+      error: syncError || '',
     };
   }
 

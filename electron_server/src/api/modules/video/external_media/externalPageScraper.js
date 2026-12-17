@@ -656,7 +656,7 @@ async function fetchPage(url, opts = {}) {
     let contentType = ct;
     let fetchError = (res && res.error) || '';
     if (!res) fetchError = 'fetch_failed';
-    if (!html || isChallengeHtml(html, res && res.headers) || !/<(html|body|img|meta|title)\b/i.test(html)) {
+    if (!html || isChallengePageHtml(html, res && res.headers) || !/<(html|body|img|meta|title)\b/i.test(html)) {
       // 静态抓取失败 / 被人机校验拦截 / 页面是 JS 空壳：
       // 先用浏览器网络栈快速抓一次 HTML（快），仍拿不到再隐藏窗口渲染兜底
       const quick = await quickFetchHtml(session, url, (res && res.auth) || null, 12000);
@@ -1372,6 +1372,50 @@ async function fetchSitePage(url, opts = {}) {
   return { html: '', finalUrl: finalUrl0, error: (rendered && rendered.error) || staticError, auth: baseAuth };
 }
 
+/** 由「下一页」链接（第 2 页 URL）推导分页 URL 模板，并从分页条检测总页数。
+ * 返回 { template, total, certain }：template 为含 {n} 占位符的完整 URL（''=无法推导）；
+ * certain=站点分页条里能明确看到最大页码或「共 N 页」文本。 */
+function detectPagination(html, baseUrl) {
+  const next = findNextPage(html, baseUrl);
+  if (!next) return { template: '', total: 0, certain: false };
+  // 找 next URL 中值为 2 的数字段（从第 1 页跳到第 2 页，页码就是 2），退化取最后一个数字段
+  const runs = [];
+  const re = /\d+/g;
+  let m;
+  while ((m = re.exec(next))) runs.push({ s: m.index, e: m.index + m[0].length, v: parseInt(m[0], 10) });
+  const target = runs.find(r => r.v === 2) || runs[runs.length - 1];
+  if (!target) return { template: '', total: 0, certain: false };
+  const template = next.slice(0, target.s) + '{n}' + next.slice(target.e);
+  // 同构链接里的最大页码
+  const esc = template.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\{n\\\}/, '(\\d{1,4})');
+  let total = 0;
+  const hrefRe = /href\s*=\s*["']([^"']+)["']/gi;
+  let hm;
+  while ((hm = hrefRe.exec(html))) {
+    let abs = '';
+    try { abs = new URL(hm[1], baseUrl).toString(); } catch (_) { continue; }
+    const em = new RegExp('^' + esc + '$', 'i').exec(abs);
+    if (em) {
+      const n = parseInt(em[1], 10);
+      if (Number.isFinite(n) && n > total && n < 100000) total = n;
+    }
+  }
+  // 「共 N 页」/「Total N pages」类文本
+  const tm = String(html || '').match(/共\s*(\d{1,5})\s*页/) || String(html || '').match(/total[:\s]*(\d{1,5})\s*pages?/i);
+  if (tm) {
+    const n = parseInt(tm[1], 10);
+    if (Number.isFinite(n) && n > total && n < 100000) total = n;
+  }
+  return { template, total, certain: total > 0 };
+}
+
+/** 用模板生成第 n 页的 URL；模板无效返回 ''。 */
+function pageUrlFromTemplate(template, n) {
+  const t = String(template || '');
+  if (!t.includes('{n}')) return '';
+  return t.replace('{n}', String(Math.max(1, Math.trunc(n) || 1)));
+}
+
 module.exports = {
   fetchPage,
   fetchSite,
@@ -1381,6 +1425,8 @@ module.exports = {
   parseVideo,
   parseShuaConfig,
   findNextPage,
+  detectPagination,
+  pageUrlFromTemplate,
   fetchRaw,
   decodeBody,
   normalizeImageUrl,

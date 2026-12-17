@@ -546,6 +546,20 @@ class ExternalMediaController {
     }
   }
 
+  /** 随机页同步：在源的页面范围内随机选页抓取（范围/确定性参数持久化在源上） */
+  async sourceSyncRandom(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const data = await externalSourceService.syncRandom(user, (req.body || {}).id);
+      if (!data) return ResponseUtil.error(req, res, 'common.NOT_FOUND', 404);
+      return ResponseUtil.success(req, res, data, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.sourceSyncRandom]', e && (e.stack || e.message));
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
   async sourceRemove(req, res) {
     try {
       const user = getUser(req);

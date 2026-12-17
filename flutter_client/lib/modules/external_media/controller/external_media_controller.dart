@@ -625,6 +625,58 @@ class ExternalMediaController extends GetxController {
     }
   }
 
+  // ---------- 随机 / 顺序模式 ----------
+
+  /// true=随机模式：在源/标签的页面范围内随机选页拉取新内容；
+  /// false=顺序模式：按站点分页顺序同步。范围与确定性参数由服务端按源持久化。
+  final RxBool randomMode = false.obs;
+
+  /// 随机页同步单个源/标签。
+  Future<Map<String, dynamic>> syncRandom(int id, {bool reload = true}) async {
+    syncingSources.value = true;
+    try {
+      final res = await ExternalMediaApiService.instance.syncSourceRandom(id);
+      if (reload) {
+        await Future.wait([loadSources(), loadGrid(refresh: true)]);
+      }
+      return res;
+    } finally {
+      syncingSources.value = false;
+    }
+  }
+
+  /// 随机刷新：指定源过滤时只随机该源/标签；否则当前分区全部顶层源各随机一页。
+  /// 返回 {added, pages}：新增条数与实际抓到的页码列表。
+  Future<Map<String, dynamic>> syncRandomBatch(int? sourceFilterId) async {
+    if (syncingSources.value) return {'added': 0, 'pages': <int>[]};
+    syncingSources.value = true;
+    var totalAdded = 0;
+    final pages = <int>[];
+    try {
+      List<ExternalSource> targets;
+      if (sourceFilterId != null && sourceFilterId > 0) {
+        targets = sources.where((s) => s.id == sourceFilterId).toList();
+      } else {
+        final zone = activeZone.value;
+        targets = sources
+            .where((s) => s.isRoot && s.zone == zone && s.urls.isNotEmpty)
+            .toList();
+      }
+      for (final t in targets) {
+        final res = await ExternalMediaApiService.instance.syncSourceRandom(t.id);
+        if (res['ok'] == true) {
+          totalAdded += (res['added'] is int) ? res['added'] as int : 0;
+          final p = (res['page'] is int) ? res['page'] as int : 0;
+          if (p > 0) pages.add(p);
+        }
+      }
+      await Future.wait([loadSources(), loadGrid(refresh: true)]);
+    } finally {
+      syncingSources.value = false;
+    }
+    return {'added': totalAdded, 'pages': pages};
+  }
+
   /// 当前分区（或某个源过滤下）列表为空时，自动补偿同步失败/未成功的源；
   /// 每个组合只自动尝试一次，force=true 用于下拉刷新/按钮手动重试。
   Future<void> autoRecoverIfEmpty({int sourceFilterId = 0, bool force = false}) async {

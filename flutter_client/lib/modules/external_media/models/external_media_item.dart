@@ -174,6 +174,12 @@ class ExternalSource {
   final String syncError;
   final String lastSyncAt;
 
+  /// 随机翻页范围：最大页数（0=未探测，服务端用默认估计值）
+  final int pageMax;
+
+  /// 1=站点分页条明确给出总页数（确定性，范围内随机）；0=浮动估计（会自动外扩/缩小）
+  final int pageCertain;
+
   const ExternalSource({
     required this.id,
     required this.zone,
@@ -185,6 +191,8 @@ class ExternalSource {
     this.syncStatus = 0,
     this.syncError = '',
     this.lastSyncAt = '',
+    this.pageMax = 0,
+    this.pageCertain = 0,
   });
 
   /// 是否为顶层源
@@ -213,6 +221,8 @@ class ExternalSource {
       syncStatus: (json['sync_status'] is num) ? (json['sync_status'] as num).toInt() : 0,
       syncError: (json['sync_error'] ?? '').toString(),
       lastSyncAt: (json['last_sync_at'] ?? '').toString(),
+      pageMax: (json['page_max'] is num) ? (json['page_max'] as num).toInt() : 0,
+      pageCertain: (json['page_certain'] is num) ? (json['page_certain'] as num).toInt() : 0,
     );
   }
 

@@ -8,12 +8,12 @@ This repository is based on the upstream [nascab/NasCabOS](https://github.com/na
 
 ## Download & Install (Two Apps)
 
-Release page: [GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.7-android1.2.11)
+Release page: [GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.8-android1.2.12)
 
 | App | Version | Size | MD5 | Download |
 | --- | --- | --- | --- | --- |
-| Windows Server Installer (x64, built-in Web client) | 1.2.7 | 336,359,479 bytes | `23f08b903454cf6a752c4396281b95a0` | [Download exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.7-android1.2.11/NasCabOSServer-Setup-1.2.7-win-x64.exe) |
-| Android Client APK (armv7 + arm64) | 1.2.11+31 | 187,976,967 bytes | `66fa3569395d9ba55f4e436344fba81a` | [Download APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.7-android1.2.11/NasCabOS-Android-1.2.11.apk) |
+| Windows Server Installer (x64, built-in Web client) | 1.2.8 | 336,404,076 bytes | `a74e8204c09b74f365e82e75787f9058` | [Download exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.8-android1.2.12/NasCabOSServer-Setup-1.2.8-win-x64.exe) |
+| Android Client APK (armv7 + arm64) | 1.2.12+32 | 187,993,347 bytes | `1030ca6f08b911bf9338bd48421c0d25` | [Download APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.8-android1.2.12/NasCabOS-Android-1.2.12.apk) |
 
 **How to use**
 
@@ -35,6 +35,7 @@ A built-in "External Media" app that plays videos, short videos and browses phot
 - **Smart video playback**: HLS streams are played through a local stream proxy that strips SSAI injected ad segments (prefixed/interstitial ads), auto-selects the fastest route (system proxy vs direct) per host with 6-second failover, and rewrites playlists so standard players can consume them.
 - **Image compatibility**: AVIF/HEIC images are transcoded to JPEG by the server (sharp, mozjpeg) on the fly for viewing, with a disk cache; downloaded galleries are converted to JPEG during download as well.
 - **Configurable external proxy**: if the host has no OS-level system proxy (e.g. PAC / browser-extension-only proxy tools), set the proxy address directly in the app settings (with a direct-vs-proxy connectivity test); the server uses it for all external fetching with top priority.
+- **Random / ordered refresh**: a toolbar toggle switches the refresh behavior between ordered (site pagination order) and random (picks a random page within each source's page range). Each source/tag keeps two server-side params — `page_max` (known/estimated max pages, auto-grown by +1~2 when fresh content is found at the boundary, shrunk when a random page overruns) and `page_certain` (site pagination bar reports an explicit total, so the range is fixed).
 - **Full gallery/video download**: the grid download button (with a size-confirm dialog) downloads a whole photo gallery into a folder named after the gallery, or an entire video via ffmpeg through the stream proxy (ads stripped, decrypted HLS → mp4). Background task with progress polling; single-image download inside the gallery viewer saves into the same folder.
 - **Independent sources & tags**: entries are filtered strictly by the selected source or tag (no aggregation mixing), empty sources auto-resync once, and the AppBar has a manual refresh button.
 

@@ -84,6 +84,7 @@ router.post('/external_media/favorites', authenticateJWT, externalMediaControlle
 router.post('/external_media/source/list', authenticateJWT, externalMediaController.sourceList);
 router.post('/external_media/source/save', authenticateJWT, externalMediaController.sourceSave);
 router.post('/external_media/source/sync', authenticateJWT, externalMediaController.sourceSync);
+router.post('/external_media/source/sync_random', authenticateJWT, externalMediaController.sourceSyncRandom);
 router.post('/external_media/source/remove', authenticateJWT, externalMediaController.sourceRemove);
 router.post('/external_media/link/list', authenticateJWT, externalMediaController.linkList);
 router.post('/external_media/link/save', authenticateJWT, externalMediaController.linkSave);
