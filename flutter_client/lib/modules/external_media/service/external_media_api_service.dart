@@ -392,6 +392,34 @@ class ExternalMediaApiService extends BaseApiService {
     };
   }
 
+  /// 顺序翻页同步：服务端按源的分页模板抓取下一页入库（记住进度，到底循环）。
+  /// 返回 {ok, added, skipped, page, page_next, page_max, sync_error, source}
+  Future<Map<String, dynamic>> syncSourceNext(int id) async {
+    final res = await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/source/sync_next',
+      body: {'id': id},
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+      timeout: _parseTimeout,
+      maxRetries: 0,
+    );
+    if (!res.success || res.data == null) {
+      return {'ok': false, 'added': 0, 'page': 0, 'sync_error': 'request_failed'};
+    }
+    return {
+      'ok': true,
+      'added': (res.data!['added'] is num) ? (res.data!['added'] as num).toInt() : 0,
+      'skipped': (res.data!['skipped'] is num) ? (res.data!['skipped'] as num).toInt() : 0,
+      'page': (res.data!['page'] is num) ? (res.data!['page'] as num).toInt() : 0,
+      'page_next': (res.data!['page_next'] is num) ? (res.data!['page_next'] as num).toInt() : 0,
+      'page_max': (res.data!['page_max'] is num) ? (res.data!['page_max'] as num).toInt() : 0,
+      'sync_error': (res.data!['sync_error'] ?? '').toString(),
+      'source': res.data!['source'] != null
+          ? ExternalSource.fromJson((res.data!['source'] as Map).cast<String, dynamic>())
+          : null,
+    };
+  }
+
   Future<bool> removeSource(int id) async {
     final res = await apiPost<Map<String, dynamic>>(      '/api/video/external_media/source/remove',
       body: {'id': id},

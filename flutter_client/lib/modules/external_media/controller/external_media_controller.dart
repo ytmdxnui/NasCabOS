@@ -647,6 +647,7 @@ class ExternalMediaController extends GetxController {
 
   /// 随机刷新：指定源过滤时只随机该源/标签；否则当前分区全部顶层源各随机一页。
   /// 返回 {added, pages}：新增条数与实际抓到的页码列表。
+  /// 仅在拉到新内容时重载网格，避免无新内容时界面闪一下、滚动位置被顶回顶部。
   Future<Map<String, dynamic>> syncRandomBatch(int? sourceFilterId) async {
     if (syncingSources.value) return {'added': 0, 'pages': <int>[]};
     syncingSources.value = true;
@@ -670,11 +671,47 @@ class ExternalMediaController extends GetxController {
           if (p > 0) pages.add(p);
         }
       }
-      await Future.wait([loadSources(), loadGrid(refresh: true)]);
+      if (totalAdded > 0) {
+        await Future.wait([loadSources(), loadGrid(refresh: true)]);
+      }
     } finally {
       syncingSources.value = false;
     }
     return {'added': totalAdded, 'pages': pages};
+  }
+
+  /// 顺序刷新：指定源过滤时只重新同步该源/标签；否则当前分区全部顶层源各抓取下一页。
+  /// 服务端按源的分页模板记住翻页进度（page_next），每次调用抓下一页，到底后回到第 1 页循环，
+  /// 所以每次顺序刷新都能按站点顺序往后续拉新内容（而非重复拉第 1 页）。
+  /// 仅在拉到新内容时重载网格，避免无新内容时界面闪一下、滚动位置被顶回顶部。
+  /// 返回新增条数。
+  Future<int> syncOrderBatch(int? sourceFilterId) async {
+    if (syncingSources.value) return 0;
+    syncingSources.value = true;
+    var totalAdded = 0;
+    try {
+      List<ExternalSource> targets;
+      if (sourceFilterId != null && sourceFilterId > 0) {
+        targets = sources.where((s) => s.id == sourceFilterId).toList();
+      } else {
+        final zone = activeZone.value;
+        targets = sources
+            .where((s) => s.isRoot && s.zone == zone && s.urls.isNotEmpty)
+            .toList();
+      }
+      for (final t in targets) {
+        final res = await ExternalMediaApiService.instance.syncSourceNext(t.id);
+        if (res['ok'] == true) {
+          totalAdded += (res['added'] is int) ? res['added'] as int : 0;
+        }
+      }
+      if (totalAdded > 0) {
+        await Future.wait([loadSources(), loadGrid(refresh: true)]);
+      }
+    } finally {
+      syncingSources.value = false;
+    }
+    return totalAdded;
   }
 
   /// 当前分区（或某个源过滤下）列表为空时，自动补偿同步失败/未成功的源；

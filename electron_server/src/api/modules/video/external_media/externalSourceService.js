@@ -87,7 +87,9 @@ function _rowToSource(r) {
     last_sync_at: r.last_sync_at || null,
     // 随机翻页参数：page_max=最大页数（0=未探测）；page_certain=1 表示站点明确给出总页数
     page_max: _toInt(r.page_max),
-    page_certain: _toInt(r.page_certain),
+    page_certain: _toInt(r.page_certain) === 1 ? 1 : 0,
+    // 顺序翻页进度：下一个要抓取的页码（0=未开始）
+    page_next: _toInt(r.page_next),
   };
 }
 
@@ -286,7 +288,9 @@ class ExternalSourceService {
     let skipped = 0;
     let usedPage = 0;
     let error = '';
-    for (let attempt = 0; attempt < 3 && !usedPage; attempt++) {
+    // 最多尝试 5 页：空页（越界）缩小范围重新随机；内容全已导入（added=0）也换一页再试，
+    // 尽量每次调用都能找到新内容而不是反复落在已导入的旧页上
+    for (let attempt = 0; attempt < 5 && !added; attempt++) {
       const n = randInt(1, maxPage);
       let html = '';
       if (n === 1) {
@@ -310,6 +314,7 @@ class ExternalSourceService {
       // 详情点开再解析，避免逐条探测详情页拖慢刷新）；n=1 用源地址本身
       const pageUrl =
         n === 1 ? listUrl : externalPageScraper.pageUrlFromTemplate(template, n);
+      usedPage = n;
       try {
         const res = await externalMediaService.importUrls(
           { id: uid, username: '' },
@@ -317,7 +322,6 @@ class ExternalSourceService {
         );
         added = _toInt(res && res.added);
         skipped = _toInt(res && res.skipped);
-        usedPage = n;
       } catch (e) {
         error = String((e && e.message) || e).slice(0, 300);
         Logger.warn('[externalSource.syncRandom] import failed:', error);
@@ -348,6 +352,117 @@ class ExternalSourceService {
       page: usedPage,
       page_max: maxPage,
       page_certain: certain ? 1 : 0,
+      error: syncError || '',
+    };
+  }
+
+  /** 顺序翻页同步：按分页模板抓取下一页入库。记住上次抓到的页码（page_next），
+   * 每次调用抓下一页；到底（超过最大页数/空页）后回到第 1 页循环，站点更新后又能源源拉到新内容。 */
+  async syncNext(user, id) {
+    await ensureSchema();
+    const uid = _getUid(user);
+    const rowId = _toInt(id);
+    if (!uid || !rowId) return null;
+    const knex = _knex();
+    const row = await knex(tableExternalSource.tableName).where({ uid, id: rowId }).first().catch(() => null);
+    if (!row) return null;
+    const zone = _zone(row.zone);
+    const name = _str(row.name);
+    const urls = _parseUrls(row.urls);
+    const listUrl = urls[0] || '';
+    if (!listUrl) {
+      return { added: 0, skipped: 0, page: 0, page_max: 0, error: 'no_url' };
+    }
+
+    // 抓首页：探测分页模板与总页数（与 syncRandom 同逻辑）
+    let template = '';
+    let maxPage = _toInt(row.page_max);
+    let certain = _toInt(row.page_certain) === 1;
+    let page1Html = '';
+    try {
+      const p1 = await externalPageScraper.fetchPage(listUrl, {});
+      if (p1 && p1.html) {
+        page1Html = p1.html;
+        const det = externalPageScraper.detectPagination(page1Html, p1.finalUrl || listUrl);
+        if (det.template) template = det.template;
+        if (det.certain) {
+          certain = true;
+          maxPage = det.total;
+        }
+      }
+    } catch (_) {}
+    if (!certain && maxPage <= 0) maxPage = 50;
+    if (!certain && maxPage > 500) maxPage = 500;
+
+    let n = _toInt(row.page_next);
+    if (n <= 0) n = 1; // 首次从第 1 页开始（源保存时已导入第 1 页，重复导入会被跳过）
+    let added = 0;
+    let skipped = 0;
+    let error = '';
+    // 最多尝试 5 页：越界/空页跳到下一页，直到成功导入一页为止
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (template && n > maxPage) n = 1; // 到底回到第 1 页循环
+      let html = '';
+      if (n === 1) {
+        html = page1Html;
+      } else if (template) {
+        try {
+          const p = await externalPageScraper.fetchPage(externalPageScraper.pageUrlFromTemplate(template, n), {});
+          html = p && p.html ? p.html : '';
+        } catch (_) {}
+      } else {
+        break; // 站点没有可识别的分页模板：无法顺序翻页
+      }
+      const entries = html ? externalPageScraper.parseListing(html, listUrl) : [];
+      if (!entries.length) {
+        if (n > 1) {
+          // 越界空页：缩小范围，继续往后找
+          maxPage = Math.max(1, n - 1);
+          certain = false;
+          n++;
+          continue;
+        }
+        break; // 第 1 页就没内容：站点异常，本次结束
+      }
+      const pageUrl = n === 1 ? listUrl : externalPageScraper.pageUrlFromTemplate(template, n);
+      try {
+        const res = await externalMediaService.importUrls(
+          { id: uid, username: '' },
+          { urls: [{ url: pageUrl, name, title: '', zone, source_id: rowId, origin_url: listUrl, zone_auto: true }] },
+        );
+        added = _toInt(res && res.added);
+        skipped = _toInt(res && res.skipped);
+        break;
+      } catch (e) {
+        error = String((e && e.message) || e).slice(0, 300);
+        Logger.warn('[externalSource.syncNext] import failed:', error);
+        break;
+      }
+    }
+
+    // 进度推进：成功抓到 n 页 → 下次从 n+1 开始；没模板或已到底 → 回到第 1 页
+    const nextPage = template && n < maxPage ? n + 1 : 1;
+    const syncStatus = error ? 2 : (added > 0 || skipped > 0 ? 1 : 2);
+    const syncError = syncStatus === 2 ? (error || 'no_items_imported') : null;
+    await knex(tableExternalSource.tableName)
+      .where({ uid, id: rowId })
+      .update({
+        page_next: nextPage,
+        page_max: maxPage,
+        page_certain: certain ? 1 : 0,
+        sync_status: syncStatus,
+        sync_error: syncError,
+        last_sync_at: new Date(),
+      })
+      .catch(() => {});
+    const updated = await knex(tableExternalSource.tableName).where({ uid, id: rowId }).first().catch(() => null);
+    return {
+      source: updated ? _rowToSource(updated) : null,
+      added,
+      skipped,
+      page: n,
+      page_next: nextPage,
+      page_max: maxPage,
       error: syncError || '',
     };
   }

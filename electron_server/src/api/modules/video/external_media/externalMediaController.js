@@ -560,6 +560,19 @@ class ExternalMediaController {
     }
   }
 
+  async sourceSyncNext(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const data = await externalSourceService.syncNext(user, (req.body || {}).id);
+      if (!data) return ResponseUtil.error(req, res, 'common.NOT_FOUND', 404);
+      return ResponseUtil.success(req, res, data, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.sourceSyncNext]', e && (e.stack || e.message));
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
   async sourceRemove(req, res) {
     try {
       const user = getUser(req);

@@ -67,9 +67,41 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
     });
   }
 
+  bool _bottomSyncing = false;
+
   void _onScroll() {
     if (_scroll.position.extentAfter < 300) {
       unawaited(ctrl.loadMoreGrid(sourceId: _sourceFilterId));
+      unawaited(_autoSyncAtBottom());
+    }
+  }
+
+  /// 滚动到底且本地没有更多内容时：自动按当前模式拉新内容
+  /// （顺序模式=按站点分页继续往下抓；随机模式=随机选页拉取）。
+  /// 持续重试而不是失败一次就停：每轮最多 8 次、间隔 4 秒，
+  /// 拉到新内容立即结束（网格自动刷新）；用户滚离底部/切换分区也立即结束。
+  Future<void> _autoSyncAtBottom() async {
+    if (_bottomSyncing) return;
+    if (ctrl.gridHasMore.value || ctrl.gridLoading.value) return;
+    if (ctrl.activeZone.value == ExternalZone.short) return; // 短视频区有自己的无限刷
+    _bottomSyncing = true;
+    try {
+      for (int i = 0; i < 8; i++) {
+        if (!mounted) return;
+        if (_scroll.hasClients && _scroll.position.extentAfter >= 300) return;
+        if (ctrl.syncingSources.value) return;
+        int added = 0;
+        if (ctrl.randomMode.value) {
+          final res = await ctrl.syncRandomBatch(_sourceFilterId);
+          added = (res['added'] is int) ? res['added'] as int : 0;
+        } else {
+          added = await ctrl.syncOrderBatch(_sourceFilterId);
+        }
+        if (added > 0) return; // 拉到新内容，网格已刷新
+        await Future.delayed(const Duration(seconds: 4));
+      }
+    } finally {
+      _bottomSyncing = false;
     }
   }
 
@@ -93,9 +125,9 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
     }());
   }
 
-  /// 主界面右上角手动刷新：重新拉源列表与当前分区/过滤下的内容，
-  /// 空内容时顺带补偿同步未成功/未解析的源，并给出条数提示。
-  /// 随机模式下改为在源的页面范围内随机选页拉新内容。
+  /// 主界面右上角手动刷新：顺序模式下重新同步源站点（真正重新拉取，
+  /// 服务端重新解析源地址抓新内容），随机模式下随机选页拉新内容。
+  /// 指定了源过滤时只刷新该源/标签，否则当前分区全部顶层源各拉一次。
   Future<void> _manualRefresh() async {
     if (ctrl.gridLoading.value || ctrl.syncingSources.value) return;
     if (ctrl.randomMode.value) {
@@ -110,13 +142,11 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
       );
       return;
     }
-    await ctrl.loadSources();
-    if (!mounted) return;
-    await _refreshGrid(forceSyncWhenEmpty: true);
+    final added = await ctrl.syncOrderBatch(_sourceFilterId);
     if (!mounted) return;
     if (ctrl.activeZone.value == ExternalZone.short) return;
     ToastUtil.show(
-      'external_media_refreshed'.trParams({'count': '${ctrl.gridItems.length}'}),
+      'external_media_refreshed'.trParams({'count': '$added'}),
     );
   }
 

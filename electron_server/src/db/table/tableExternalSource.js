@@ -37,6 +37,8 @@ class tableExternalSource {
         // 随机翻页：page_max=已知/估计的最大页数（0=未探测）；page_certain=1 表示站点分页条明确给出了总页数
         table.integer('page_max').defaultTo(0);
         table.integer('page_certain').defaultTo(0);
+        // 顺序翻页进度：下一个要抓取的页码（0=未开始，首次按 1 处理；到底后回到 1 循环）
+        table.integer('page_next').defaultTo(0);
         table.datetime('ctime');
         table.datetime('mtime');
       });
@@ -68,6 +70,9 @@ class tableExternalSource {
     }
     if (!names.has('page_certain')) {
       toAdd.push({ name: 'page_certain', add: t => t.integer('page_certain').defaultTo(0) });
+    }
+    if (!names.has('page_next')) {
+      toAdd.push({ name: 'page_next', add: t => t.integer('page_next').defaultTo(0) });
     }
     if (toAdd.length > 0) {
       await knex.schema.alterTable(this.tableName, table => {
