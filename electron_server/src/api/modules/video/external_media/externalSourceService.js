@@ -16,6 +16,15 @@ function ensureSchema() {
     _schemaReady = (async () => {
       await tableExternalSource.createTable();
       await tableExternalMedia.createTable();
+      // 一次性分区修复：图片源下被误判成 video 的条目拉回 image（历史 bug 存量修复）
+      try {
+        await _knex()(tableExternalMedia.tableName)
+          .whereIn('source_id', function () {
+            this.select('id').from(tableExternalSource.tableName).where({ zone: 'image' });
+          })
+          .whereNot('zone', 'image')
+          .update({ zone: 'image' });
+      } catch (_) {}
     })().catch(err => {
       _schemaReady = null;
       throw err;
@@ -553,6 +562,17 @@ class ExternalSourceService {
         .whereNotIn('origin_url', urls)
         .del()
         .catch(() => {});
+
+      // 分区兜底修复：图片源的条目永远属于图片区。此前站点嗅探把嵌了播放器的
+      // 图片详情页误判成视频列表，导致图片内容被整批写到 video 分区（用户看到
+      // "图片跑到视频区"）。同步时把该源下所有条目拉回源分区，顺带修复存量坏数据。
+      if (zone === 'image') {
+        await knex(tableExternalMedia.tableName)
+          .where({ uid, source_id: sourceId })
+          .whereNot('zone', 'image')
+          .update({ zone: 'image', mtime: now })
+          .catch(() => {});
+      }
     }
 
     // 旧数据（此前未经探测直接入库）顺手补解析，最多 10 条避免保存过慢
@@ -590,7 +610,10 @@ class ExternalSourceService {
         : '';
       if (topZone) {
         const srcRow = await knex(tableExternalSource.tableName).where({ uid, id: sourceId }).first().catch(() => null);
-        if (srcRow && _toInt(srcRow.parent_id) === 0 && srcRow.zone !== topZone) {
+        // 只做唯一的历史遗留纠正：短视频站曾被建在「视频」分区 → 纠正到 short。
+        // 不允许反向/其他方向的整源搬区（例如把图片源连子标签一起搬到视频区），否则
+        // 一次误判导入就会让源在分区下拉里"消失"、内容整体串区。
+        if (srcRow && _toInt(srcRow.parent_id) === 0 && srcRow.zone === 'video' && topZone === 'short') {
           await knex(tableExternalSource.tableName).where({ uid, id: sourceId }).update({ zone: topZone, mtime: new Date() }).catch(() => {});
           await knex(tableExternalSource.tableName).where({ uid, parent_id: sourceId }).update({ zone: topZone, mtime: new Date() }).catch(() => {});
           Logger.info(`[externalSource] source ${sourceId} zone auto-corrected: ${srcRow.zone} -> ${topZone}`);

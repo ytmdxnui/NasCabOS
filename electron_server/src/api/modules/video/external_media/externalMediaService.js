@@ -328,12 +328,17 @@ class ExternalMediaService {
                 url: e.url,
                 name: e.title || _nameFromUrl(e.url),
                 coverUrl: e.cover || '',
-                // 列表条目分区：用户显式选的源分区优先；否则按探测结果（video/image），探测不出来沿用源分区
+                // 列表条目分区：用户显式选的源分区优先；
+                // 源建在图片区时条目永远跟随源分区——图片站详情页嵌了播放器（广告/预告）
+                // 会被嗅探误判成 video 列表，整页条目跟着搬到视频区（历史 bug），这里兜死；
+                // 其余按探测结果（video/image），探测不出来沿用源分区
                 zone: p.zoneExplicit
                   ? p.zone
-                  : (site.listingType === 'video'
-                    ? 'video'
-                    : (site.listingType === 'image' ? 'image' : p.zone)),
+                  : (p.zone === 'image'
+                    ? 'image'
+                    : (site.listingType === 'video'
+                      ? 'video'
+                      : (site.listingType === 'image' ? 'image' : p.zone))),
                 zoneExplicit: p.zoneExplicit,
                 sourceId: p.sourceId,
                 linkId: p.linkId,
