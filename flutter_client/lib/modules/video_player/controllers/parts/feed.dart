@@ -83,16 +83,19 @@ extension PlayerFeed on PlayerController {
     _isFeedRandomStart = true;
   }
 
-  /// 随机刷缓存窗口：当前 + 后续 4 条，合计最多 5 条同时预取；
-  /// 缓存管理器本身只保留最近 10 个会话，超出即循环覆盖。
-  static const int _feedPrefetchAhead = 4;
+  /// 随机刷缓存窗口：当前 + 后续 8 条，合计最多 9 条同时预取；字节预取按
+  /// [_feedPrefetchConcurrency] 并发推进（原来是逐条 await，靠后的几条迟迟预热不到）。
+  /// 缓存管理器保留最近 [VideoRangeCacheManager.maxSessions] 个会话，超出即循环覆盖。
+  static const int _feedPrefetchAhead = 8;
+  /// 同时进行的字节前缀预取条数：并发太少后面几条赶不上，太多会和当前播放抢带宽。
+  static const int _feedPrefetchConcurrency = 3;
 
   /// 前 10 秒对应的字节数：优先用索引里的片长/文件大小估算平均码率；
   /// 元数据缺失时给一个保守默认值，避免预取整部电影。
   static const int _feedPrefixSeconds = 10;
   static const int _feedPrefixMinBytes = 2 * 1024 * 1024;
-  static const int _feedPrefixMaxBytes = 32 * 1024 * 1024;
-  static const int _feedPrefixFallbackBytes = 8 * 1024 * 1024;
+  static const int _feedPrefixMaxBytes = 64 * 1024 * 1024;
+  static const int _feedPrefixFallbackBytes = 16 * 1024 * 1024;
 
   int feedPrefixBytesFor(Map<String, dynamic> item) {
     final size = int.tryParse(item['fileSizeBytes']?.toString() ?? '') ?? 0;
@@ -113,15 +116,28 @@ extension PlayerFeed on PlayerController {
     if (onLoadMore == null || playlist.isEmpty) return;
     final start = currentIndex.value.clamp(0, playlist.length - 1);
     final end = min(start + _feedPrefetchAhead, playlist.length - 1);
+    final targets = <Map<String, dynamic>>[];
     for (var i = start + 1; i <= end; i++) {
-      if (isClosed || _isClosingPlayer || onLoadMore == null) break;
-      // 已经切到其他条：由新的预取窗口重新规划，避免继续拉旧窗口
-      if (currentIndex.value != start) break;
-      final item = playlist[i];
-      // 流信息与字节前缀并行预热：切条时无需再等 /info 往返
-      unawaited(_prefetchStreamInfoForItem(item));
-      await _prefetchFeedItem(item);
+      targets.add(playlist[i]);
     }
+    if (targets.isEmpty) return;
+    // 并发跑：原来逐条 await，窗口拉大后靠后的几条要等前面全部下完才轮到，
+    // 用户快速上滑时经常还没预热到。这里用固定并发度把窗口内几条并行推进。
+    var cursor = 0;
+    Future<void> worker() async {
+      while (true) {
+        if (isClosed || _isClosingPlayer || onLoadMore == null) return;
+        // 已经切到其他条：由新的预取窗口重新规划，避免继续拉旧窗口
+        if (currentIndex.value != start) return;
+        final idx = cursor++;
+        if (idx >= targets.length) return;
+        final item = targets[idx];
+        unawaited(_prefetchStreamInfoForItem(item));
+        await _prefetchFeedItem(item);
+      }
+    }
+    final workers = min(_feedPrefetchConcurrency, targets.length);
+    await Future.wait(List.generate(workers, (_) => worker()));
   }
 
   /// 用户开始上下划时立即预热目标条目的流信息与前缀字节，而不是等滑完再加载。
@@ -183,7 +199,10 @@ extension PlayerFeed on PlayerController {
         if (item.isEmpty) continue;
         playlist.add(item);
       }
-      if (playlist.length > before) unawaited(_prefetchFeedPrefixes());
+      if (playlist.length > before) {
+        _notifyFeedIndexChanged();
+        unawaited(_prefetchFeedPrefixes());
+      }
       return playlist.length - before;
     } catch (_) {
       return 0;

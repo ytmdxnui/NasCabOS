@@ -8,12 +8,12 @@ This repository is based on the upstream [nascab/NasCabOS](https://github.com/na
 
 ## Download & Install (Two Apps)
 
-Release page: [GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.10-server)
+Release page: [GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/tag/v1.2.13-android1.2.16)
 
 | App | Version | Size | MD5 | Download |
 | --- | --- | --- | --- | --- |
-| Windows Server Installer (x64, built-in Web client) | 1.2.10 | 358,512,690 bytes | `8055a18631a68cf19269ea3abeaf0db2` | [Download exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.10-server/NasCabOSServer-Setup-1.2.10-win-x64.exe) |
-| Android Client APK (armv7 + arm64) | 1.2.13+33 | 187,993,351 bytes | `9b7d8a15ef2ddedfb0d24d7329e29f60` | [Download APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.10-server/NasCabOS-Android-1.2.13.apk) |
+| Windows Server Installer (x64, built-in Web client) | 1.2.13 | 303,742,539 bytes | `b668a4f01fbf1f4cc8f4aaa1fc7af111` | [Download exe](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.13-android1.2.16/NasCabOSServer-Setup-1.2.13-win-x64.exe) |
+| Android Client APK (armv7 + arm64) | 1.2.16+36 | 192,530,884 bytes | `9ecf972fd33efe297b78ac4abd0013e7` | [Download APK](https://github.com/ytmdxnui/NasCabOS/releases/download/v1.2.13-android1.2.16/NasCabOS-Android-1.2.16.apk) |
 
 **How to use**
 
@@ -25,15 +25,20 @@ Release page: [GitHub Releases](https://github.com/ytmdxnui/NasCabOS/releases/ta
 
 The Personal Media & Short Video Edition focuses on personal media, player and short-video enhancements.
 
-### 0. External Media App (new in this release)
+### 0. External Media App (upgraded in this release: magnet zone / site rule engine / unified cache)
 
-A built-in "External Media" app that plays videos, short videos and browses photo galleries from external websites, all inside NasCab:
+A built-in "External Media" app that plays videos, short videos and browses photo galleries and magnet resources from external websites, all inside NasCab:
 
 ![External Media app - image zone](docs/external_media_gallery.png)
 
-- **Three zones**: video, short-video and image; add any external site URL as a source, and the parser auto-detects listing pages / video detail pages / photo albums and follows site pagination automatically.
+- **Four zones**: video, short-video, image and magnet; add any external site URL as a source, and the parser auto-detects listing pages / video detail pages / photo albums / magnet listing pages and follows site pagination automatically.
+- **Magnet zone**: magnet sites are parsed for magnet links with title/cover/size; an info sheet shows the site's detail images and magnet links, and items can go straight into playback/download flows.
+- **Config-driven site rule engine**: new `externalSiteRules` engine with `externalSiteRules.config.js` lets each site declare extractors (regex/meta/attr/json/http requests/pagination/block text) and strategies (media/shua/list/gallery/follow), while unmatched sites keep using the generic heuristic parser.
+- **Dual-orientation video pools**: for sites declaring both portrait and landscape block-text feeds, both pools are imported with orientation and nominal dimensions (720×1280 / 1280×720); switching player orientation fetches the matching pool, while single-feed sites and all other sources keep the original random-feed logic.
 - **Smart video playback**: HLS streams are played through a local stream proxy that strips SSAI injected ad segments (prefixed/interstitial ads), auto-selects the fastest route (system proxy vs direct) per host with 6-second failover, and rewrites playlists so standard players can consume them.
-- **Image compatibility**: AVIF/HEIC images are transcoded to JPEG by the server (sharp, mozjpeg) on the fly for viewing, with a disk cache; downloaded galleries are converted to JPEG during download as well.
+- **Image compatibility**: AVIF/HEIC images are transcoded to JPEG by the server (sharp, mozjpeg) on the fly for viewing, with a disk cache; downloaded galleries are converted to JPEG during download as well; encrypted image hosts (AES-128-CBC etc.) are decrypted and validated server-side, and the renderer no longer opens raw image URLs (avoiding "save as" dialogs).
+- **Unified cache & policy**: image/video/short-video/magnet caches share one root directory split by zone; settings show per-zone usage with per-zone cleanup; videos are not prefetched, short videos only cache the playlist plus the first 2 startup segments, magnet detail files are cached for 24h, and old caches are never auto-deleted.
+- **Link archive**: every "add URL" is stored in the link archive (editable/deletable, manageable by zone); on startup legacy items previously imported without a link record are backfilled automatically.
 - **Configurable external proxy**: if the host has no OS-level system proxy (e.g. PAC / browser-extension-only proxy tools), set the proxy address directly in the app settings (with a direct-vs-proxy connectivity test); the server uses it for all external fetching with top priority.
 - **Random / ordered refresh**: a toolbar toggle switches the refresh behavior between ordered (site pagination order) and random (picks a random page within each source's page range). Each source/tag keeps two server-side params — `page_max` (known/estimated max pages, auto-grown by +1~2 when fresh content is found at the boundary, shrunk when a random page overruns) and `page_certain` (site pagination bar reports an explicit total, so the range is fixed).
 - **Full gallery/video download**: the grid download button (with a size-confirm dialog) downloads a whole photo gallery into a folder named after the gallery, or an entire video via ffmpeg through the stream proxy (ads stripped, decrypted HLS → mp4). Background task with progress polling; single-image download inside the gallery viewer saves into the same folder.
@@ -99,6 +104,17 @@ A built-in "External Media" app that plays videos, short videos and browses phot
 - **Web startup self-rescue**: init steps have timeouts to shorten blank/loading screens; if Web is still not up after 20 seconds, a "Force refresh (clear cache)" button appears that clears Service Worker and CacheStorage then reloads.
 - **Desktop/Web parity**: desktop/Web player now supports random feed, vertical switching, horizontal scrub, side action rail, tag bar, fit modes and pointer interactions with shared widgets/gesture policy.
 - **Localization**: new strings added to Chinese, English and other language files.
+
+### 8. Offline Download App (Magnet BT · eD2K)
+
+A new built-in "Offline Download" app on the home screen, powered by a libtorrent sidecar for magnet/BT downloads, streaming-while-downloading and eD2K downloads:
+
+- **Task management**: add magnet links, upload `.torrent` files or use torrent URLs; filter tasks by all/downloading/completed/paused, with progress, speed, size and state; pause/resume, remove task only or remove with downloaded files (with confirmation), and a task detail page.
+- **Streaming playback**: play video files directly from the file tree while downloading (Range streaming from downloaded pieces), without stopping background downloads; closing the player leaves tasks running.
+- **File selection sheet**: after metadata arrives, pick files in a tree with select all/none, bulk select by type (video/image/audio), expand/collapse; the largest unit folder is expanded on first open, folders over 200MB pre-select their effective media files, and choices can be adjusted before "Apply file selection".
+- **Faster metadata & fallback sources**: direct `.torrent` URLs are fetched directly and verified by infohash before being injected into the engine; pure magnet links try aria2 metadata offload first and fall back to libtorrent link routing/DHT; a built-in public tracker list adds peers; metadata waiting can be cancelled without blocking the UI.
+- **Engine settings**: download directory picker, download/upload speed limits, max connections, listen port, DHT/encryption toggles; HTTP download proxy support (falls back to proxy retry when direct connection fails); start/stop the engine inside the app.
+- **eD2K (eMule) downloads**: built-in eD2K engine (amule sidecar) can be enabled in settings; batch-add `ed2k://` links, view connection state, source count and progress, pause/resume/delete tasks; downloads go through the configured proxy by default.
 
 ## Project Structure
 

@@ -26,6 +26,20 @@ class ExternalMediaItem {
   /// 网页解析出的可播放直链（视频/短视频页面：url 为网页地址，playUrl 为真实播放地址）
   final String playUrl;
 
+  /// 磁力：mediaType='magnet' 时 url 即 magnet 链接，magnetUrl/infohash 为解析结果
+  final String magnetUrl;
+  final String infohash;
+
+  /// 磁力详情页地址（点「详情」打开站点图集）；旧数据可能为空，可退回 originUrl 反查
+  final String detailUrl;
+  final String originUrl;
+
+  /// 磁力解析出的总大小（字节）；0 表示未解析到，界面上置空不显示
+  final int fileSize;
+
+  /// 详情页解析出的 .torrent 直链（http/https/ftp）；aria2 直连下载元数据加速解析
+  final String torrentUrl;
+
   const ExternalMediaItem({
     required this.id,
     required this.url,
@@ -46,10 +60,23 @@ class ExternalMediaItem {
     this.localPath = '',
     this.imageCount = 0,
     this.playUrl = '',
+    this.magnetUrl = '',
+    this.infohash = '',
+    this.detailUrl = '',
+    this.originUrl = '',
+    this.fileSize = 0,
+    this.torrentUrl = '',
   });
 
   bool get isVideo => mediaType == 'video' || mediaType == 'hls';
   bool get isImage => mediaType == 'image';
+
+  /// 磁力条目：播放/下载走边下边播（先选文件再下载）
+  bool get isMagnet => mediaType == 'magnet';
+
+  /// 该条目可用的 magnet 链接（优先 magnetUrl，退回 url）
+  String get magnetLink =>
+      magnetUrl.isNotEmpty ? magnetUrl : (url.startsWith('magnet:') ? url : '');
 
   /// 网页链接：解析出的图集（点击后打开页面内的图片）
   bool get isPage => mediaType == 'page';
@@ -84,6 +111,7 @@ class ExternalMediaItem {
     int? imageCount,
     int? downloadStatus,
     String? localPath,
+    String? torrentUrl,
   }) {
     return ExternalMediaItem(
       id: id,
@@ -105,6 +133,12 @@ class ExternalMediaItem {
       localPath: localPath ?? this.localPath,
       imageCount: imageCount ?? this.imageCount,
       playUrl: playUrl ?? this.playUrl,
+      magnetUrl: magnetUrl,
+      infohash: infohash,
+      detailUrl: detailUrl,
+      originUrl: originUrl,
+      fileSize: fileSize,
+      torrentUrl: torrentUrl ?? this.torrentUrl,
     );
   }
 
@@ -129,6 +163,12 @@ class ExternalMediaItem {
       localPath: (json['local_path'] ?? '').toString(),
       imageCount: _asInt(json['image_count']),
       playUrl: (json['play_url'] ?? '').toString(),
+      magnetUrl: (json['magnet_url'] ?? '').toString(),
+      infohash: (json['infohash'] ?? '').toString(),
+      detailUrl: (json['detail_url'] ?? '').toString(),
+      originUrl: (json['origin_url'] ?? '').toString(),
+      fileSize: _asInt(json['file_size']),
+      torrentUrl: (json['torrent_url'] ?? '').toString(),
     );
   }
 

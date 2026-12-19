@@ -115,20 +115,26 @@ async function getRawFile(req, res) {
     const isDownloadReq = download == '1';
     if (config.isImg(ext) && raw != '1') {
       let finalSize = size;
+      let configuredOrigin = false;
       try {
         const uid = req.user && req.user.id ? Number(req.user.id) : 0;
         if (uid) {
           const configured = await tableConfig.getConfigByKey('photo_preview_size', uid);
           const s = configured == null ? '' : String(configured).trim();
-          console.log("configured",s)
-          if (s && s !== 'origin') {
+          if (s === 'origin') {
+            configuredOrigin = true;
+          } else if (s) {
             const n = Math.floor(Number(s));
             if (Number.isFinite(n) && n > 0) finalSize = String(n);
           }
         }
-        console.log("finalSize",finalSize)
       } catch (err) {
         console.log(err);
+      }
+      // 未指定尺寸且未显式选择“原图”时，默认按 2560 长边生成预览：
+      // 避免把 2400 万像素原图（数 MB~十几 MB）直接发给前端解码导致打开很久。
+      if ((finalSize == null || String(finalSize).trim() === '') && !configuredOrigin) {
+        finalSize = '2560';
       }
       await sharpUtils.processToResponse(res, fullPath, finalSize, quality);
     } else if (code == 'utf8' && path.extname(fullPath).toLowerCase() == '.txt') {

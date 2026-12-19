@@ -11,12 +11,25 @@ const externalMediaDownloadService = require('./externalMediaDownloadService');
 const externalStreamProxy = require('./externalStreamProxy');
 const externalNetUtil = require('./externalNetUtil');
 const externalPageRenderer = require('./externalPageRenderer');
+const magnetScraper = require('./magnetScraper');
+const mediaCache = require('./externalMediaCache');
+const imageMime = require('./imageMime');
 const Logger = require('../../../../utils/logger');
 
 // Express 以函数引用调用路由处理器，this 会丢失；用模块级函数取 user，不依赖 this。
 function getUser(req) {
   const user = req && req.user;
   return user && user.id ? user : null;
+}
+
+function _toString(v) {
+  if (v === undefined || v === null) return '';
+  return String(v).trim();
+}
+
+function _toInt(v) {
+  const n = Number(v || 0) || 0;
+  return Number.isFinite(n) ? Math.trunc(n) : 0;
 }
 
 // 常驻图片资源会话：复用同一个浏览器会话（保留站点工作量验证/Cloudflare 校验后的 Cookie），
@@ -55,11 +68,13 @@ function fetchImageNode(urlStr, headers, depth) {
       const route = routes[idx++];
       const proto = target.protocol === 'http:' ? http : https;
       let preq;
+      let headerTimer = null;
       try {
         preq = proto.request(
           target,
           Object.assign({ method: 'GET', headers }, externalNetUtil.requestOptionsForRoute(target, route)),
           (pres) => {
+            if (headerTimer) clearTimeout(headerTimer);
             const code = Number(pres.statusCode || 0);
             if (code >= 300 && code < 400 && pres.headers && pres.headers.location) {
               pres.resume();
@@ -75,7 +90,7 @@ function fetchImageNode(urlStr, headers, depth) {
               return next();
             }
             const ct = String(pres.headers['content-type'] || '').toLowerCase();
-            if (ct && !ct.startsWith('image/') && !ct.startsWith('application/octet-stream')) {
+            if (!imageMime.isImageContentType(ct)) {
               pres.resume();
               return next();
             }
@@ -108,10 +123,17 @@ function fetchImageNode(urlStr, headers, depth) {
       } catch (_) {
         return next();
       }
+      // 响应头单独限时，直连被挂住时尽快切备用路由（避免每张图干等 15s×候选数）
+      headerTimer = setTimeout(() => {
+        try { preq.destroy(new Error('header_timeout')); } catch (_) {}
+      }, 5000);
       preq.setTimeout(15000, () => {
         try { preq.destroy(new Error('timeout')); } catch (_) {}
       });
-      preq.on('error', () => next());
+      preq.on('error', () => {
+        if (headerTimer) clearTimeout(headerTimer);
+        next();
+      });
       preq.end();
     };
     next();
@@ -122,7 +144,13 @@ function fetchImageNode(urlStr, headers, depth) {
 async function fetchImageViaBrowser(session, urlStr, referer) {
   if (!session || typeof session.fetchResource !== 'function') return null;
   try {
-    const out = await session.fetchResource(urlStr, { referer: referer || '' });
+    // 硬超时：测试端/无渲染子进程环境下 fetchResource 会挂 15~75s 不返回，
+    // 并发图片请求会占满浏览器到本站的 6 个 HTTP 连接槽，导致 proxy/test 等其他接口排队超时。
+    // 这里限时快速失败，让 imageProxy 尽早回 502 释放连接。
+    const out = await Promise.race([
+      session.fetchResource(urlStr, { referer: referer || '' }),
+      new Promise((r) => setTimeout(() => r(null), 6000)),
+    ]);
     if (out && out.ok && out.bodyBase64) {
       return {
         ok: true,
@@ -153,71 +181,27 @@ function getSharpMod() {
   return _sharpMod || null;
 }
 
+// 图片缓存改为统一缓存目录（externalMediaCache，图片区 image/），路径可在设置里改，
+// 便于整体清理；不再固定写死到 externalImage 目录。
 function imageCacheDir() {
-  try {
-    const base = config.getCachePath && config.getCachePath();
-    if (!base) return '';
-    const dir = path.join(base, 'externalImage');
-    fs.mkdirSync(dir, { recursive: true });
-    return dir;
-  } catch (_) {
-    return '';
-  }
+  try { return mediaCache.imagesDir(); } catch (_) { return ''; }
 }
 
 function imageCacheKey(raw) {
-  return crypto.createHash('sha1').update(String(raw || '')).digest('hex');
+  return mediaCache.imageCacheKey(raw);
 }
 
-/** 缓存文件格式：一行 JSON 头 + 原始字节 */
 function readImageCache(key) {
-  const dir = imageCacheDir();
-  if (!dir) return null;
-  try {
-    const data = fs.readFileSync(path.join(dir, key + '.bin'));
-    const nl = data.indexOf(0x0a);
-    if (nl <= 0 || nl > 256) return null;
-    const meta = JSON.parse(data.slice(0, nl).toString('utf8'));
-    const buffer = data.slice(nl + 1);
-    if (!buffer.length || !meta || !meta.ct) return null;
-    return { buffer, contentType: String(meta.ct) };
-  } catch (_) {
-    return null;
-  }
+  return mediaCache.readImage(key);
 }
 
-let _imgCacheWrites = 0;
+// 同一张图片的并发请求合并：网格重绘/重试时只向上游拉一次
+const _imageInflight = new Map();
+
 function writeImageCache(key, buffer, contentType) {
-  const dir = imageCacheDir();
-  if (!dir) return;
-  try {
-    const head = Buffer.from(JSON.stringify({ ct: contentType }), 'utf8');
-    fs.writeFileSync(path.join(dir, key + '.bin'), Buffer.concat([head, Buffer.from('\n'), buffer]));
-    _imgCacheWrites += 1;
-    if (_imgCacheWrites % 200 === 0) pruneImageCache(dir);
-  } catch (_) {}
-}
-
-/** 条目过多时删掉最旧的一批（按 mtime） */
-function pruneImageCache(dir, maxFiles = 4000, keep = 3000) {
-  try {
-    const names = fs.readdirSync(dir).filter((n) => n.endsWith('.bin'));
-    if (names.length <= maxFiles) return;
-    const items = names
-      .map((n) => {
-        try {
-          const st = fs.statSync(path.join(dir, n));
-          return { n, t: st.mtimeMs };
-        } catch (_) {
-          return { n, t: 0 };
-        }
-      })
-      .sort((a, b) => a.t - b.t);
-    const removeCount = items.length - keep;
-    for (let i = 0; i < removeCount; i++) {
-      try { fs.unlinkSync(path.join(dir, items[i].n)); } catch (_) {}
-    }
-  } catch (_) {}
+  // 不做自动淘汰（用户要求缓存不自动删除）：仅缓存封面与已打开图集解析出的图片，
+  // 需要清理时由用户在设置里手动清空对应分区。
+  return mediaCache.writeImage(key, buffer, contentType);
 }
 
 /** 判断图片格式客户端能否解码（AVIF/HEIC 等统一视作需要转码） */
@@ -345,6 +329,26 @@ class ExternalMediaController {
     }
   }
 
+  /** 批量回填视频宽高（横竖屏推送依赖）：探测 width/height 为 0 的 hls 条目并写回 */
+  async backfillDims(req, res) {
+    try {
+      const user = req.user;
+      if (!getUser(req)) return ResponseUtil.unauthorized(req, res);
+      const body = req.body || {};
+      const result = await externalMediaService.backfillDimensions(user, {
+        zone: body.zone,
+        sourceId: body.source_id,
+        limit: body.limit,
+        concurrency: body.concurrency,
+        timeoutMs: body.timeout_ms,
+      });
+      return ResponseUtil.success(req, res, result, 'common.SUCCESS', 200);
+    } catch (e) {
+      console.log('[externalMedia.backfillDims]', e);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
   /**
    * 外链图片代理：GET /api/video/external_media/image_proxy?url=...&ref=...
    * Flutter Web(CanvasKit) 加载外站图片会被 CORS 拦住，统一由服务端带 Referer 拉取后转发。
@@ -359,6 +363,7 @@ class ExternalMediaController {
       res.statusCode = 400;
       return res.end();
     }
+    try { await mediaCache.ensureLoaded(); } catch (_) {}
     const ref = String((req.query && req.query.ref) || '').trim();
     let refHeader = ref;
     if (!refHeader || !/^https?:\/\//i.test(refHeader)) {
@@ -396,10 +401,11 @@ class ExternalMediaController {
     } catch (_) {}
     if (candidates.length > 1) candidates.reverse();
 
-    // 磁盘缓存命中：直接返回（已转码为 JPEG）
+    // 磁盘缓存命中：直接返回（已转码为 JPEG）。
+    // 旧版本曾把加密图床的乱码原样写入缓存，这里校验缓存确实能识别为图片，否则当作未命中重新拉取解密。
     const cacheKey = imageCacheKey(raw);
     const cached = readImageCache(cacheKey);
-    if (cached) {
+    if (cached && imageMime.sniffImageMime(cached.buffer)) {
       res.statusCode = 200;
       res.setHeader('Content-Type', cached.contentType);
       res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -407,29 +413,50 @@ class ExternalMediaController {
       return res.end(cached.buffer);
     }
 
-    let out = null;
-    // 先 Node 直连/代理（对未设防的站点最快）
-    for (const cand of candidates) {
-      out = await fetchImageNode(cand, headers, 0);
-      if (out && out.ok) break;
+    let job = _imageInflight.get(cacheKey);
+    if (!job) {
+      job = (async () => {
+        try {
+          let out = null;
+          // 先 Node 直连/代理（对未设防的站点最快）
+          for (const cand of candidates) {
+            out = await fetchImageNode(cand, headers, 0);
+            if (out && out.ok) break;
+          }
+          // Node 拉不到（TLS 指纹被拦 / 492 工作量验证 / CF 盾）：交给常驻浏览器会话
+          if (!out || !out.ok) {
+            const session = getImageSession();
+            for (const cand of candidates) {
+              out = await fetchImageViaBrowser(session, cand, refHeader);
+              if (out && out.ok) break;
+            }
+          }
+          if (!out || !out.ok) return null;
+          // 部分站点图床返回的是 AES 加密二进制（91porna 封面等），先尝试解密还原成明文图片
+          const plainBuffer = imageMime.normalizeImageBuffer(out.buffer);
+          // 图床常把图片标成 binary/octet-stream 等类型，先用魔数校正真实类型，
+          // 保证返回给浏览器的是 image/*，浏览器才会内联显示而非弹「另存为」。
+          const realType = imageMime.normalizeImageContentType(plainBuffer, out.contentType);
+          const normalizedOut = Object.assign({}, out, { buffer: plainBuffer, contentType: realType });
+          // AVIF/HEIC 等客户端解码不了的格式转 JPEG 后再发，并写入缓存
+          const converted = await transcodeImageToJpeg(normalizedOut.buffer, normalizedOut.contentType, raw);
+          if (converted.contentType && /^image\//i.test(converted.contentType)) {
+            writeImageCache(cacheKey, converted.buffer, converted.contentType);
+          }
+          return converted;
+        } catch (_) {
+          return null;
+        }
+      })().finally(() => {
+        if (_imageInflight.get(cacheKey) === job) _imageInflight.delete(cacheKey);
+      });
+      _imageInflight.set(cacheKey, job);
     }
-    // Node 拉不到（TLS 指纹被拦 / 492 工作量验证 / CF 盾）：交给常驻浏览器会话
-    if (!out || !out.ok) {
-      const session = getImageSession();
-      for (const cand of candidates) {
-        out = await fetchImageViaBrowser(session, cand, refHeader);
-        if (out && out.ok) break;
-      }
-    }
-    if (!out || !out.ok) {
+    const converted = await job;
+    if (!converted || !converted.buffer) {
       if (!res.headersSent) res.statusCode = 502;
       try { res.end(); } catch (_) {}
       return;
-    }
-    // AVIF/HEIC 等客户端解码不了的格式转 JPEG 后再发，并写入缓存
-    const converted = await transcodeImageToJpeg(out.buffer, out.contentType, raw);
-    if (converted.contentType && /^image\//i.test(converted.contentType)) {
-      writeImageCache(cacheKey, converted.buffer, converted.contentType);
     }
     res.statusCode = 200;
     res.setHeader('Content-Type', converted.contentType || 'image/jpeg');
@@ -452,6 +479,25 @@ class ExternalMediaController {
     }
   }
 
+  /**
+   * 短视频按位置窗口预取：POST /api/video/external_media/preload_short
+   * body: { items: [{ url, ref }] }，单次最多 10 条，仅缓存 short 分区。
+   * 普通视频区不预取；图片只由 image_proxy 在加载封面/打开图集时缓存。
+   */
+  async preloadShort(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const body = req.body || {};
+      const items = Array.isArray(body.items) ? body.items : [];
+      const result = externalStreamProxy.preloadShortBatch(items);
+      return ResponseUtil.success(req, res, result, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.preloadShort]', e && e.message);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
   /** 统一解析一条外链：视频页返回可播放直链，图集页返回图片列表 */
   async resolve(req, res) {
     try {
@@ -466,13 +512,17 @@ class ExternalMediaController {
     }
   }
 
-  /** 获取某条外链解析出的图片列表（网页图集）；refresh=true 强制重新抓取解析 */
+  /** 获取某条外链解析出的图片列表（网页图集）；refresh=true 强制重新抓取解析。
+   *  stream=true 为渐进模式：立即返回当前已解析图片与 parsing 状态，供前端轮询边解析边展示。 */
   async images(req, res) {
     try {
       const user = getUser(req);
       if (!user) return ResponseUtil.unauthorized(req, res);
       const body = req.body || {};
-      const data = await externalMediaService.getImages(user, body.id, { refresh: body.refresh === true });
+      const opts = { refresh: body.refresh === true, poll: body.poll === true };
+      const data = body.stream === true
+        ? await externalMediaService.getImagesStream(user, body.id, opts)
+        : await externalMediaService.getImages(user, body.id, opts);
       if (!data) return ResponseUtil.error(req, res, 'common.NOT_FOUND', 404);
       return ResponseUtil.success(req, res, data, 'common.SUCCESS', 200);
     } catch (e) {
@@ -647,6 +697,76 @@ class ExternalMediaController {
     }
   }
 
+  /** 统一缓存根：读取当前生效路径与各分区占用 */
+  async cacheRootGet(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const root = await mediaCache.getRoot();
+      const zones = {};
+      for (const z of mediaCache.ZONES) {
+        const dir = mediaCache.zoneDir(z);
+        let bytes = 0;
+        let files = 0;
+        try {
+          for (const n of fs.readdirSync(dir)) {
+            const p = path.join(dir, n);
+            try {
+              const st = fs.statSync(p);
+              if (st.isDirectory()) {
+                for (const m of fs.readdirSync(p)) {
+                  try { bytes += fs.statSync(path.join(p, m)).size; files += 1; } catch (_) {}
+                }
+              } else {
+                bytes += st.size; files += 1;
+              }
+            } catch (_) {}
+          }
+        } catch (_) {}
+        zones[z] = { dir, bytes, files };
+      }
+      return ResponseUtil.success(req, res, { root, defaultRoot: mediaCache.defaultRoot(), zones }, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.cacheRootGet]', e && e.message);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
+  /** 统一缓存根：保存（空值=恢复默认） */
+  async cacheRootSet(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const root = await mediaCache.setRoot((req.body || {}).root);
+      return ResponseUtil.success(req, res, { root }, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.cacheRootSet]', e && e.message);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
+  /** 统一缓存根：清理（zone 为空=全清，否则只清该分区），返回实际删除/失败/剩余数量 */
+  async cacheClear(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const zone = String((req.body || {}).zone || '').trim();
+      const stats = zone ? await mediaCache.clearAll(zone) : await mediaCache.clearAll();
+      try { require('./externalStreamCache').resetMemory(); } catch (_) {}
+      try { require('./externalStreamProxy').resetPrefetchState(); } catch (_) {}
+      return ResponseUtil.success(
+        req,
+        res,
+        { cleared: zone || 'all', deleted: stats.deleted, failed: stats.failed, remaining: stats.remaining },
+        'common.SUCCESS',
+        200
+      );
+    } catch (e) {
+      Logger.warn('[externalMedia.cacheClear]', e && e.message);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
   /** 外链代理：读取保存值与检测状态 */
   async proxyGet(req, res) {
     try {
@@ -761,6 +881,201 @@ class ExternalMediaController {
       return ResponseUtil.success(req, res, task, 'common.SUCCESS', 200);
     } catch (e) {
       Logger.warn('[externalMedia.downloadTask]', e && e.message);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
+  // ---------- 磁力站解析 / 搜索 / 详情（内存解析，不落库） ----------
+
+  /** 解析一个磁力站列表页：返回可用 magnet 条目或退回详情页链接列表。 */
+  async magnetList(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const body = req.body || {};
+      let url = _toString(body.url || body.source);
+      if (!url) url = await externalMediaDownloadService.getMagnetSource(user);
+      if (!url) return ResponseUtil.error(req, res, 'common.PARAM_ERROR', 400);
+      const data = await magnetScraper.fetchMagnetListing(url);
+      return ResponseUtil.success(req, res, data, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.magnetList]', e && e.message);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
+  /** 关键词搜索磁力：基于用户保存的磁力站地址（或请求里带 source/sources），返回统一条目列表。
+   *  import=true 时把结果写入磁力分区网格（zone='magnet'），让搜索就像"磁力源同步"一样
+   *  把内容沉淀到分区里，随后按源/标签展示。
+   *  支持多源：body.sources 数组或多行/逗号分隔的 body.source，多源并发聚合去重。 */
+  async magnetSearch(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const body = req.body || {};
+      const keyword = _toString(body.keyword || body.q || body.search);
+      if (!keyword) return ResponseUtil.error(req, res, 'common.PARAM_ERROR', 400);
+      // 多源输入：sources 数组优先，其次 source/url 里的多行/逗号分隔，最后用保存的配置
+      let rawSources = Array.isArray(body.sources) ? body.sources : body.source || body.url;
+      if (!rawSources || (Array.isArray(rawSources) && !rawSources.length)) {
+        rawSources = await externalMediaDownloadService.getMagnetSource(user);
+      }
+      const sources = magnetScraper.normalizeSources(rawSources);
+      if (!sources.length) return ResponseUtil.error(req, res, 'magnet_source_missing', 400);
+      const data = sources.length > 1
+        ? await magnetScraper.searchMagnetsMulti(sources, keyword)
+        : await magnetScraper.searchMagnets(sources[0], keyword);
+      // 列表结果常只有详情页链接：搜索场景下也补全出真正的 magnet，便于直接入库/播放
+      if (data && Array.isArray(data.entries) && data.entries.length &&
+          data.entries.some(e => e && !e.magnet && e.detailUrl)) {
+        try {
+          data.entries = await magnetScraper.resolveEntries(data.entries, { limit: 60, concurrency: 16 });
+        } catch (_) {}
+      }
+      // 默认把搜索结果沉淀进磁力分区网格，使「磁力」标签像视频/图片分区一样有内容可看
+      if (body.import !== false && Array.isArray(data.entries) && data.entries.length) {
+        try {
+          let magnetSourceId = _toInt(body.source_id);
+          // 关联磁力站源行：搜索导入的条目归属该源，源过滤/顺序/随机同步才有一致的目标
+          if (!magnetSourceId) {
+            const ensured = await externalSourceService.ensureMagnetSource(user, sources[0]).catch(() => null);
+            magnetSourceId = _toInt(ensured && ensured.id);
+          }
+          const imp = await externalMediaService.importMagnetEntries(
+            user,
+            data.entries.map(e => ({ ...e, cover: e.cover || '' })),
+            { source_id: magnetSourceId, title: keyword, origin_url: data.searchedUrl || sources[0] }
+          );
+          data.imported = imp.added;
+        } catch (e) {
+          Logger.warn('[externalMedia.magnetSearch] import failed:', e && e.message);
+        }
+      }
+      return ResponseUtil.success(req, res, data, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.magnetSearch]', e && e.message);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
+  /**
+   * 磁力直链解析：返回条目对应的 .torrent 直链（aria2 直取元数据后注入 libtorrent）。
+   * 库里已有直接返回；没有则现场解析详情页并回写，供下次命中。
+   */
+  async magnetDirect(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const data = await externalMediaService.resolveMagnetDirect(user, req.body || {});
+      return ResponseUtil.success(req, res, data, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.magnetDirect]', e && e.message);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
+  /** 打开一条磁力详情页：取图集图片 + 页面里的磁力链接。 */
+  async magnetDetail(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const body = req.body || {};
+      let url = _toString(body.url);
+      const magnet = _toString(body.magnet);
+      const infohash = _toString(body.infohash) || magnetScraper.infohashFromMagnet(magnet);
+      // 行内已带磁力：仍需打开详情页图集，但即使抓取失败也把 magnet 原样带回
+      if (!url) {
+        return ResponseUtil.error(req, res, 'common.PARAM_ERROR', 400);
+      }
+      // 旧数据没保存 detail_url 时，传入的是列表页地址：按 infohash 反查真正的详情页
+      if (infohash && !url.toLowerCase().includes(infohash.toLowerCase())) {
+        const found = await magnetScraper.findDetailUrlByHash(url, infohash);
+        if (found) url = found;
+      }
+      // 磁力详情页结果缓存（magnet 分区，24h）：重复打开同一详情页直接复用，减少抓取。
+      const cacheName = 'detail:' + url;
+      let data = null;
+      try { data = mediaCache.readJson('magnet', cacheName, 24 * 3600 * 1000); } catch (_) {}
+      if (!data || typeof data !== 'object') {
+        data = await magnetScraper.fetchMagnetDetail(url);
+        try {
+          if (data && (data.magnets && data.magnets.length || data.images && data.images.length)) {
+            mediaCache.writeJson('magnet', cacheName, data);
+          }
+        } catch (_) {}
+      }
+      if (magnet && (!data.magnets || !data.magnets.length)) {
+        const ih = magnetScraper.infohashFromMagnet(magnet);
+        // 行内磁力自带 xs= 元数据直链时也要带回去，供 aria2 直连解析
+        const ml = magnetScraper.metadataLinkFromMagnet(magnet);
+        data.magnets = [{
+          title: data.title || '', magnet, infohash: ih, size: '',
+          torrentUrl: (ml && ml.kind === 'metadata') ? ml.url : '',
+        }];
+      }
+      // 单条磁力且详情里没解析到 .torrent 直链时，用 xs= 兜底
+      if (magnet && data.magnets && data.magnets.length === 1 && !data.magnets[0].torrentUrl) {
+        const ml = magnetScraper.metadataLinkFromMagnet(magnet);
+        if (ml && ml.kind === 'metadata') data.magnets[0].torrentUrl = ml.url;
+      }
+      return ResponseUtil.success(req, res, data, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.magnetDetail]', e && e.message);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
+  async magnetSourceGet(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const source = await externalMediaDownloadService.getMagnetSource(user);
+      return ResponseUtil.success(req, res, { source }, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.magnetSourceGet]', e && e.message);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
+  async magnetSourceSet(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      const source = await externalMediaDownloadService.setMagnetSource(user, (req.body || {}).source);
+      // 保存磁力站地址时补齐磁力源行（不触发整站解析），后续顺序/随机同步才有目标源。
+      // 多源配置逐个补齐，保证每个站点都能在源过滤里看到。
+      if (source) {
+        const sources = magnetScraper.normalizeSources(source);
+        for (const s of sources) {
+          await externalSourceService.ensureMagnetSource(user, s).catch(() => null);
+        }
+      }
+      return ResponseUtil.success(req, res, { source }, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.magnetSourceSet]', e && e.message);
+      return ResponseUtil.error(req, res, 'common.ERROR', 500);
+    }
+  }
+
+  /** 补齐磁力站源行（幂等、不触发整站解析）：客户端进入磁力区/下拉拉取前调用，
+   *  保证「顺序/随机同步」始终有目标源。 */
+  async magnetSourceEnsure(req, res) {
+    try {
+      const user = getUser(req);
+      if (!user) return ResponseUtil.unauthorized(req, res);
+      let source = await externalMediaDownloadService.getMagnetSource(user);
+      const row = await externalSourceService.ensureMagnetSource(user, source);
+      // 源行里带了站点地址、但用户设置里还没存（从历史磁力条目推回的）：回写设置，
+      // 保证磁力搜索也有站点可用
+      if (!source && row) {
+        let urls = [];
+        try { urls = JSON.parse(row.urls || '[]'); } catch (_) {}
+        const u = Array.isArray(urls) && urls[0] ? String(urls[0]) : '';
+        if (u) source = await externalMediaDownloadService.setMagnetSource(user, u).catch(() => '');
+      }
+      return ResponseUtil.success(req, res, { source: row || null, url: source || '' }, 'common.SUCCESS', 200);
+    } catch (e) {
+      Logger.warn('[externalMedia.magnetSourceEnsure]', e && e.message);
       return ResponseUtil.error(req, res, 'common.ERROR', 500);
     }
   }

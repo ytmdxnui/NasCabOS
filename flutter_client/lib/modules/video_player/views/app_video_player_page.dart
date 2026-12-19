@@ -35,6 +35,10 @@ class AppVideoPlayerPage extends StatefulWidget {
   final Future<List<Map<String, dynamic>>?> Function(bool landscape)?
   onFeedOrientationChanged;
 
+  /// 切条/追加列表后的回调（当前索引 + 播放列表）
+  final void Function(int index, List<Map<String, dynamic>> playlist)?
+  onFeedIndexChanged;
+
   const AppVideoPlayerPage({
     super.key,
     this.playlist,
@@ -44,6 +48,7 @@ class AppVideoPlayerPage extends StatefulWidget {
     this.activeFeedTabId,
     this.onFeedTabTap,
     this.onFeedOrientationChanged,
+    this.onFeedIndexChanged,
   });
 
   @override
@@ -79,6 +84,8 @@ class _AppVideoPlayerPageState extends State<AppVideoPlayerPage>
   Future<List<Map<String, dynamic>>?> Function(String tagId)? _onFeedTabTap;
   Future<List<Map<String, dynamic>>?> Function(bool landscape)?
   _onFeedOrientationChanged;
+  void Function(int index, List<Map<String, dynamic>> playlist)?
+  _onFeedIndexChanged;
   Future<List<Map<String, dynamic>>> Function()? _resolvedLoadMore;
 
   /// 方向切换刷新监听；dispose 时先取消，避免关闭播放器时误触发拉流
@@ -205,6 +212,15 @@ class _AppVideoPlayerPageState extends State<AppVideoPlayerPage>
           args!['onFeedOrientationChanged']
               as Future<List<Map<String, dynamic>>?> Function(bool);
     }
+    _onFeedIndexChanged = widget.onFeedIndexChanged;
+    if (_onFeedIndexChanged == null &&
+        args?['onFeedIndexChanged']
+            is void Function(int, List<Map<String, dynamic>>)) {
+      _onFeedIndexChanged =
+          args!['onFeedIndexChanged']
+              as void Function(int, List<Map<String, dynamic>>);
+    }
+    controller.onFeedIndexChanged = _onFeedIndexChanged;
 
     if (playlist != null && playlist.isNotEmpty) {
       controller.openPlaylist(

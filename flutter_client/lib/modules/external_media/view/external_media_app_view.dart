@@ -1,17 +1,23 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../utils/dialog_util.dart';
 import '../../../utils/toast_util.dart';
 import '../controller/external_media_controller.dart';
 import '../../../utils/device_utils.dart';
+import '../../base/components/custom_extended_image.dart';
 import '../../gallery/controllers/custom_gallery_controller.dart';
 import '../../gallery/views/custom_gallery.dart';
+import '../../files/views/folder_picker_dialog.dart';
 import '../../home/views/pc_home_controller.dart';
 import '../models/external_media_item.dart';
 import '../service/external_media_api_service.dart';
+import '../../libtorrent/controller/libtorrent_controller.dart';
+import '../../libtorrent/utils/lt_format.dart';
+import '../../libtorrent/utils/lt_prepare.dart';
 
 /// 独立的内置 App：外链媒体（自有/公开直链）。
 /// 分「视频 / 短视频 / 图片」三区 + 「全部」聚合，无限滚动集中展示，
@@ -28,6 +34,8 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
   final ExternalMediaController ctrl = ExternalMediaController.instance;
   final TextEditingController _input = TextEditingController();
   final ScrollController _scroll = ScrollController();
+  /// 磁力搜索栏文本（与磁力站地址持久化在 controller）
+  final TextEditingController _magnetSearchCtrl = TextEditingController();
   int _sourceFilterId = 0;
   /// 图集后台解析序号：用户连续点开不同条目时只应用最后一次解析结果
   int _galleryLoadSeq = 0;
@@ -37,12 +45,22 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
   final Set<int> _downloadingIds = <int>{};
   /// 图集浏览里正在下载单张图片的 URL，防重复点击
   final Set<String> _galleryDownloadingUrls = <String>{};
+  /// 磁力「解析→选文件→开始下载」流程防重入：进行中忽略后续点击，
+  /// 避免快速连点连续弹出多个解析/选文件界面（含详情面板先关再弹的竞态）。
+  bool _magnetBusy = false;
 
-  /// 顶部标签：视频 / 短视频 / 图片（与 Controller 的 activeZone 同步）
+  /// 打开图集后的后台图片预加载队列：按解析顺序把整本图集缓存下来，翻页即显
+  final List<String> _galleryPreloadQueue = <String>[];
+  final Set<String> _galleryPreloadQueued = <String>{};
+  int _galleryPreloadActive = 0;
+  static const int _galleryPreloadConcurrency = 10;
+
+  /// 顶部标签：视频 / 短视频 / 图片 / 磁力（与 Controller 的 activeZone 同步）
   static const List<String> _tabZones = [
     ExternalZone.video,
     ExternalZone.short,
     ExternalZone.image,
+    ExternalZone.magnet,
   ];
   late final TabController _tabController;
 
@@ -70,40 +88,64 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
   bool _bottomSyncing = false;
 
   void _onScroll() {
-    if (_scroll.position.extentAfter < 300) {
+    if (!_scroll.hasClients) return;
+    final extentAfter = _scroll.position.extentAfter;
+    if (extentAfter < 300) {
       unawaited(ctrl.loadMoreGrid(sourceId: _sourceFilterId));
+    }
+    // 提前一屏开始预取：站点同步一页要 10 秒左右，提前拉让用户滚到底时新内容已经接上
+    if (extentAfter < 600) {
       unawaited(_autoSyncAtBottom());
     }
   }
 
   /// 滚动到底且本地没有更多内容时：自动按当前模式拉新内容
   /// （顺序模式=按站点分页继续往下抓；随机模式=随机选页拉取）。
-  /// 仅在选中了源/标签时触发（有明确的"当前源"）；未选中时不做站点同步。
-  /// 持续重试而不是失败一次就停：每轮最多 8 次、间隔 4 秒，
-  /// 拉到新内容立即结束（网格自动刷新）；用户滚离底部/切换分区也立即结束。
+  /// 磁力区「全部」视角下也能一直拉（磁力站源由服务端按已保存地址自动补齐）；
+  /// 其他分区需先选中源/标签。
+  /// 只要用户停在底部就一直拉、失败自动重试（4s→8s→12s 退避），拉到的新内容
+  /// 追加在列表末尾（用户往下滚就能看到），不会顶到顶部或把列表重置回首屏。
   Future<void> _autoSyncAtBottom() async {
     if (_bottomSyncing) return;
-    if (_sourceFilterId <= 0) return; // 未选中源/标签：不自动拉站点
+    final zone = ctrl.activeZone.value;
+    if (zone == ExternalZone.short) return; // 短视频区有自己的无限刷
+    if (_sourceFilterId <= 0 && zone != ExternalZone.magnet) return;
     if (ctrl.gridHasMore.value || ctrl.gridLoading.value) return;
-    if (ctrl.activeZone.value == ExternalZone.short) return; // 短视频区有自己的无限刷
     _bottomSyncing = true;
+    if (mounted) setState(() {});
     try {
-      for (int i = 0; i < 8; i++) {
-        if (!mounted) return;
-        if (_scroll.hasClients && _scroll.position.extentAfter >= 300) return;
-        if (ctrl.syncingSources.value) return;
+      var idleRounds = 0;
+      while (mounted) {
+        if (ctrl.activeZone.value != zone) return; // 切了分区：立即结束
+        if (_scroll.hasClients && _scroll.position.extentAfter >= 600) return;
+        if (ctrl.gridLoading.value || ctrl.gridHasMore.value) {
+          // 本地还有/正在加载更多（滚动触发了 loadMoreGrid）：等它加载完再决定是否拉站点
+          await Future.delayed(const Duration(milliseconds: 500));
+          continue;
+        }
+        if (ctrl.syncingSources.value) {
+          await Future.delayed(const Duration(seconds: 1));
+          continue;
+        }
         int added = 0;
         if (ctrl.randomMode.value) {
-          final res = await ctrl.syncRandomBatch(_sourceFilterId);
+          final res = await ctrl.syncRandomBatch(_sourceFilterId, appendBottom: true);
           added = (res['added'] is int) ? res['added'] as int : 0;
         } else {
-          added = await ctrl.syncOrderBatch(_sourceFilterId);
+          added = await ctrl.syncOrderBatch(_sourceFilterId, appendBottom: true);
         }
-        if (added > 0) return; // 拉到新内容，网格已刷新
-        await Future.delayed(const Duration(seconds: 4));
+        if (added > 0) {
+          idleRounds = 0; // 新内容已追加到列表末尾，用户继续往下滚即可
+          await Future.delayed(const Duration(milliseconds: 300));
+          continue;
+        }
+        idleRounds++;
+        final secs = (idleRounds < 2) ? 4 : (idleRounds < 4 ? 8 : 12);
+        await Future.delayed(Duration(seconds: secs));
       }
     } finally {
       _bottomSyncing = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -118,6 +160,7 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
     unawaited(() async {
       await ctrl.switchZone(zone);
       if (!mounted) return;
+      // 磁力区与视频/图片一样：有源/标签则参与网格补偿同步；否则仅显示本地已搜/已同步内容
       await ctrl.autoRecoverIfEmpty(sourceFilterId: 0);
       if (!mounted) return;
       // 短视频区没有网格列表：对齐网站直接进全屏上下滑无限刷
@@ -132,7 +175,8 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
   /// 随机模式=在源的页面范围内随机选页拉新内容；顺序模式=按站点分页继续往下抓。
   Future<void> _manualRefresh() async {
     if (ctrl.gridLoading.value || ctrl.syncingSources.value) return;
-    if (_sourceFilterId <= 0) {
+    final zone = ctrl.activeZone.value;
+    if (_sourceFilterId <= 0 && zone != ExternalZone.magnet) {
       // 没有选中源/标签：无"当前源"可拉，只重读本地库（毫秒级）
       await ctrl.loadGrid(refresh: true);
       if (!mounted) return;
@@ -179,6 +223,7 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     _input.dispose();
+    _magnetSearchCtrl.dispose();
     super.dispose();
   }
 
@@ -262,6 +307,13 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
                           Text('external_media_zone_image'.tr),
                         ]),
                       ),
+                      Tab(
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.travel_explore, size: 16),
+                          const SizedBox(width: 6),
+                          Text('external_media_zone_magnet'.tr),
+                        ]),
+                      ),
                     ],
                   ),
                 ),
@@ -280,6 +332,10 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
             Obx(() => ctrl.savingSource.value
                 ? const LinearProgressIndicator(minHeight: 2)
                 : const SizedBox(height: 2)),
+            // 磁力区：额外提供一个搜索栏（在常态"源+标签网格"之上叠加搜索能力）
+            Obx(() => ctrl.activeZone.value == ExternalZone.magnet
+                ? _buildMagnetSearchBar(theme)
+                : const SizedBox.shrink()),
             Expanded(child: _buildGrid()),
           ],
         ),
@@ -337,6 +393,20 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
               onTap: () {
                 Get.back();
                 unawaited(_editDownloadRoot());
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.sd_storage_outlined),
+              title: Text('external_media_cache_manage'.tr),
+              subtitle: Obx(() => Text(
+                    ctrl.cacheRoot.value.isEmpty ? '-' : ctrl.cacheRoot.value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12),
+                  )),
+              onTap: () {
+                Get.back();
+                unawaited(_openCacheManageDialog());
               },
             ),
             ListTile(
@@ -495,6 +565,105 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
     });
   }
 
+  // ---------- 磁力搜索栏 ----------
+
+  /// 磁力分区顶部的搜索栏：输入关键词 → 搜索（结果沉淀进磁力网格）+ 保存磁力站地址。
+  Widget _buildMagnetSearchBar(ThemeData theme) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _magnetSearchCtrl,
+              textInputAction: TextInputAction.search,
+              onSubmitted: (_) => unawaited(_magnetSearch()),
+              decoration: InputDecoration(
+                isDense: true,
+                prefixIcon: const Icon(Icons.search, size: 18),
+                hintText: 'magnet_search_hint'.tr,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Obx(() => FilledButton.icon(
+                onPressed: ctrl.magnetLoading.value ? null : _magnetSearch,
+                icon: ctrl.magnetLoading.value
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.search, size: 18),
+                label: Text('magnet_search_btn'.tr),
+              )),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: 'magnet_source_hint'.tr,
+            icon: const Icon(Icons.dns_outlined),
+            onPressed: _editMagnetSource,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _magnetSearch() async {
+    final kw = _magnetSearchCtrl.text.trim();
+    if (kw.isEmpty) return;
+    // 未设置磁力站地址时，先引导填写
+    if (ctrl.magnetSource.value.trim().isEmpty) {
+      await _editMagnetSource();
+      if (!mounted || ctrl.magnetSource.value.trim().isEmpty) return;
+    }
+    FocusScope.of(context).unfocus();
+    await ctrl.searchMagnets(kw);
+    if (!mounted) return;
+    if (ctrl.magnetEntries.isEmpty) {
+      ToastUtil.show(ctrl.magnetError.value == 'magnet_source_missing'
+          ? 'magnet_source_missing'.tr
+          : 'magnet_no_result'.tr);
+    }
+  }
+
+  Future<void> _editMagnetSource() async {
+    final txtCtrl = TextEditingController(text: ctrl.magnetSource.value);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('external_media_zone_magnet'.tr),
+        content: TextField(
+          controller: txtCtrl,
+          maxLines: 5,
+          minLines: 3,
+          keyboardType: TextInputType.multiline,
+          decoration: InputDecoration(
+            hintText: 'magnet_source_hint'.tr,
+            helperText: 'magnet_source_multi_hint'.tr,
+            helperMaxLines: 3,
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(''),
+            child: Text('cancel'.tr),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(txtCtrl.text.trim()),
+            child: Text('save'.tr),
+          ),
+        ],
+      ),
+    );
+    txtCtrl.dispose();
+    if (result != null && result.isNotEmpty) {
+      await ctrl.saveMagnetSource(result);
+      if (mounted) ToastUtil.show('magnet_source_saved'.tr);
+    }
+  }
+
   // ---------- 无限滚动网格 ----------
 
   Widget _buildGrid() {
@@ -564,28 +733,82 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
           ),
         );
       }
-      final count = ctrl.gridItems.length + (ctrl.gridHasMore.value ? 1 : 0);
-      return RefreshIndicator(
-        onRefresh: () => _refreshGrid(forceSyncWhenEmpty: true),
-        child: GridView.builder(
-          controller: _scroll,
-          padding: const EdgeInsets.fromLTRB(8, 8, 8, 80),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            crossAxisSpacing: 6,
-            mainAxisSpacing: 6,
-            childAspectRatio: 0.72,
-          ),
-          itemCount: count,
-          itemBuilder: (context, index) {
-            if (index >= ctrl.gridItems.length) {
-              return const Center(child: CircularProgressIndicator(strokeWidth: 2));
-            }
-            return _gridCard(ctrl.gridItems[index], index);
-          },
-        ),
+      final canBottomSync =
+          ctrl.activeZone.value == ExternalZone.magnet || _sourceFilterId > 0;
+      // 底部状态槽：本地还有更多或正在拉站点时显示转圈；停在底部且可继续拉时显示「加载更多」按钮
+      final showFooter = ctrl.gridHasMore.value || _bottomSyncing || canBottomSync;
+      final count = ctrl.gridItems.length + (showFooter ? 1 : 0);
+      // 固定卡片尺寸：卡片宽高不随窗口/界面放大而放大，空间变大时只增加列数显示更多元素。
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final available = (constraints.maxWidth - 16).clamp(1.0, double.infinity);
+          return RefreshIndicator(
+            onRefresh: () => _refreshGrid(forceSyncWhenEmpty: true),
+            child: GridView.builder(
+              controller: _scroll,
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 80),
+              gridDelegate: _fixedGridDelegate(
+                availableWidth: available,
+                cardWidth: 172,
+                cardHeight: 238,
+                spacing: 6,
+              ),
+              itemCount: count,
+              itemBuilder: (context, index) {
+                if (index >= ctrl.gridItems.length) {
+                  return _gridFooter(canBottomSync);
+                }
+                return _gridCard(ctrl.gridItems[index], index);
+              },
+            ),
+          );
+        },
       );
     });
+  }
+
+  /// 固定尺寸卡片网格代理：按可用宽度计算能放几列，卡片保持固定宽高。
+  /// 窗口/界面放大时列数变多、显示更多元素，而非把卡片整体等比放大。
+  SliverGridDelegate _fixedGridDelegate({
+    required double availableWidth,
+    required double cardWidth,
+    required double cardHeight,
+    double spacing = 6,
+  }) {
+    final count = ((availableWidth + spacing) / (cardWidth + spacing))
+        .floor()
+        .clamp(1, 64);
+    return SliverGridDelegateWithFixedCrossAxisCount(
+      crossAxisCount: count,
+      crossAxisSpacing: spacing,
+      mainAxisSpacing: spacing,
+      mainAxisExtent: cardHeight,
+    );
+  }
+
+  /// 网格底部状态槽：加载中转圈 / 拉站点中转圈 / 可继续拉时的「加载更多」按钮（点了立即重试）
+  Widget _gridFooter(bool canBottomSync) {
+    if (ctrl.gridHasMore.value || _bottomSyncing) {
+      return const Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+    if (!canBottomSync) return const SizedBox.shrink();
+    return Center(
+      child: TextButton.icon(
+        onPressed: () => unawaited(_autoSyncAtBottom()),
+        icon: const Icon(Icons.refresh, size: 16),
+        label: Text('load_more'.tr),
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          visualDensity: VisualDensity.compact,
+        ),
+      ),
+    );
   }
 
   /// 短视频区落地页：无网格列表，自动进入（或点击继续）全屏无限刷。
@@ -666,6 +889,7 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
         initialIndex: 0,
         loadMore: ctrl.loadMore,
         onFeedOrientationChanged: ctrl.resetForOrientation,
+        onFeedIndexChanged: ctrl.scheduleShortFeedPreload,
       );
     } catch (_) {
       if (mounted) ToastUtil.show('operation_failed'.tr);
@@ -707,7 +931,9 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
             color: Colors.transparent,
             child: InkWell(
               onTap: () {
-                if (item.isPage) {
+                if (item.isMagnet) {
+                  unawaited(_magnetPlayOrDownload(item, play: true));
+                } else if (item.isPage) {
                   unawaited(_openPageItem(item, index));
                 } else if (item.isImage) {
                   _openGallery(item);
@@ -756,64 +982,115 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
           Positioned(
             top: 4,
             right: 4,
-            child: IgnorePointer(
-              child: item.isFavorite
-                  ? const Icon(Icons.favorite, color: Colors.redAccent, size: 18)
-                  : const SizedBox.shrink(),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // 磁力总大小：解析到才显示，未解析到置空（不占位、不显示 0 B）
+                if (item.isMagnet && item.fileSize > 0)
+                  Container(
+                    margin: const EdgeInsets.only(right: 4),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xAA000000),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      ltFmtSizeGM(item.fileSize),
+                      style: const TextStyle(color: Colors.white, fontSize: 10),
+                    ),
+                  ),
+                // 磁力条目：右上角「详情」按钮，打开站点详情页图集
+                if (item.isMagnet)
+                  Material(
+                    color: const Color(0xAA000000),
+                    shape: const CircleBorder(),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () => unawaited(_openMagnetDetail(item)),
+                      child: const Padding(
+                        padding: EdgeInsets.all(6),
+                        child: Icon(Icons.info_outline, size: 16, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                if (item.isMagnet && item.isFavorite) const SizedBox(width: 4),
+                IgnorePointer(
+                  child: item.isFavorite
+                      ? const Icon(Icons.favorite, color: Colors.redAccent, size: 18)
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ),
           ),
           Positioned(
             left: 4,
             right: 4,
             bottom: 4,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: IgnorePointer(
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text(
-                        item.displayTitle,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontSize: 11),
+            // 磁力条目：标题单独一行，下方一行依次为「下载直链」「复制并解析磁力」与主操作按钮
+            // （主按钮放在最右侧，新按钮在其左边；窄卡片下也不挤压标题）。
+            child: item.isMagnet
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      IgnorePointer(
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Text(
+                            item.displayTitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white, fontSize: 11),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Material(
-                  color: const Color(0xAA000000),
-                  shape: const CircleBorder(),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: downloading ? null : () => unawaited(_downloadItem(item)),
-                    child: Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: downloading
-                          ? const SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : Icon(
-                              item.isDownloaded
-                                  ? Icons.download_done
-                                  : Icons.download_for_offline_outlined,
-                              size: 22,
-                              color: item.isDownloaded ? Colors.greenAccent : Colors.white,
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          _magnetMiniButton(
+                            icon: Icons.bolt,
+                            tooltip: 'magnet_download_direct'.tr,
+                            onTap: () => unawaited(_magnetDownloadDirect(item)),
+                          ),
+                          const SizedBox(width: 4),
+                          _magnetMiniButton(
+                            icon: Icons.content_copy,
+                            tooltip: 'magnet_copy_parse'.tr,
+                            onTap: () => unawaited(_magnetCopyAndParse(item)),
+                          ),
+                          const SizedBox(width: 4),
+                          _cardMainButton(item, downloading),
+                        ],
+                      ),
+                    ],
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: IgnorePointer(
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Text(
+                              item.displayTitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white, fontSize: 11),
                             ),
-                    ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      _cardMainButton(item, downloading),
+                    ],
                   ),
-                ),
-              ],
-            ),
           ),
           if (item.isVideo)
+            const IgnorePointer(
+              child: Center(child: Icon(Icons.play_circle_outline, color: Colors.white70, size: 36)),
+            ),
+          if (item.isMagnet)
             const IgnorePointer(
               child: Center(child: Icon(Icons.play_circle_outline, color: Colors.white70, size: 36)),
             ),
@@ -891,6 +1168,439 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
       if (mounted) {
         setState(() => _downloadingIds.remove(item.id));
       }
+    }
+  }
+
+  /// 卡片主操作按钮（右下角圆形）：磁力=磁力解析→选文件下载，其它=下载到 NAS
+  Widget _cardMainButton(ExternalMediaItem item, bool downloading) {
+    return Material(
+      color: const Color(0xAA000000),
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: downloading
+            ? null
+            : () => unawaited(item.isMagnet
+                ? _magnetPlayOrDownload(item, play: false)
+                : _downloadItem(item)),
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: downloading
+              ? const SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: Colors.white,
+                  ),
+                )
+              : Icon(
+                  item.isDownloaded
+                      ? Icons.download_done
+                      : Icons.download_for_offline_outlined,
+                  size: 22,
+                  color: item.isDownloaded ? Colors.greenAccent : Colors.white,
+                ),
+        ),
+      ),
+    );
+  }
+
+  /// 磁力卡片/列表行内小操作按钮（下载直链 / 复制并解析磁力）
+  Widget _magnetMiniButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: const Color(0xAA000000),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(5),
+            child: Icon(icon, size: 16, color: Colors.white),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 下载直链：解析条目的 .torrent 直链 → 服务端按系统代理快速取种子（与浏览器同线路，
+  /// 不依赖 aria2 直连）→ 注入 libtorrent → 弹出统一选文件面板（预选规则已勾好）→
+  /// 用户点「开始下载」后才真正开始下载；单文件种子无需选择，直接开始。
+  /// 每一步都有明确的消息提示；直链取不到或直取失败时回退普通磁力解析流程。
+  Future<void> _magnetDownloadDirect(
+    ExternalMediaItem item, {
+    String magnet = '',
+    String torrentUrl = '',
+    String infohash = '',
+  }) async {
+    if (_magnetBusy) return;
+    final m = magnet.isNotEmpty ? magnet : item.magnetLink;
+    final ih = infohash.isNotEmpty ? infohash : item.infohash;
+    var direct =
+        torrentUrl.trim().isNotEmpty ? torrentUrl.trim() : item.torrentUrl.trim();
+    if (m.isEmpty && direct.isEmpty) {
+      ToastUtil.show('magnet_no_result'.tr);
+      return;
+    }
+    _magnetBusy = true;
+    try {
+      if (direct.isEmpty) {
+        ToastUtil.show('magnet_resolving_direct'.tr);
+        direct = await ctrl.resolveMagnetDirect(item);
+        if (!mounted) return;
+      }
+      if (direct.isNotEmpty) {
+        ToastUtil.show('magnet_direct_downloading'.tr);
+        final libCtrl = LibtorrentController.instance;
+        final hash = await libCtrl.addSourceViaAria2(
+          direct,
+          infohash: ih.isNotEmpty ? ih : null,
+        );
+        if (!mounted) return;
+        if (hash != null && hash.isNotEmpty) {
+          final files = await libCtrl.loadFiles(hash, force: true);
+          if (!mounted) return;
+          if (files.length == 1) {
+            // 单文件种子：无需选择文件，直接开始下载
+            final started = await startTorrentDownloadNow(hash);
+            if (!mounted) return;
+            if (started) {
+              ToastUtil.show('magnet_direct_started'.tr);
+              return;
+            }
+          } else if (files.length > 1) {
+            // 多文件种子：先提醒再弹出选文件面板（预选规则已勾好），
+            // 用户点「开始下载」后才真正开始下载。
+            ToastUtil.show('magnet_direct_fetched'.tr);
+            final ok = await showLibtorrentFilesDialog(
+              context: context,
+              hash: hash,
+              prepareMode: true,
+              play: false,
+            );
+            if (!mounted) return;
+            ToastUtil.show(
+              (ok ? 'magnet_direct_started' : 'magnet_direct_kept').tr,
+            );
+            return;
+          }
+        }
+      }
+      if (!mounted) return;
+      if (m.isEmpty) {
+        ToastUtil.show('magnet_direct_fallback'.tr);
+        return;
+      }
+      // 直链未取到 / 直取失败：回退普通磁力解析流程
+      ToastUtil.show('magnet_direct_fallback'.tr);
+      await prepareMagnetTask(
+        context, m,
+        play: false,
+        torrentUrl: direct,
+        infohash: ih,
+      );
+    } finally {
+      _magnetBusy = false;
+    }
+  }
+
+  /// 复制并解析磁力：复制 magnet 到剪贴板，同时立即解析（元数据 → 选文件界面）。
+  Future<void> _magnetCopyAndParse(
+    ExternalMediaItem item, {
+    String magnet = '',
+    String torrentUrl = '',
+    String infohash = '',
+  }) async {
+    if (_magnetBusy) return;
+    final m = magnet.isNotEmpty ? magnet : item.magnetLink;
+    final direct =
+        torrentUrl.trim().isNotEmpty ? torrentUrl.trim() : item.torrentUrl.trim();
+    final ih = infohash.isNotEmpty ? infohash : item.infohash;
+    final copyText = m.isNotEmpty ? m : direct;
+    if (copyText.isEmpty) {
+      ToastUtil.show('magnet_no_result'.tr);
+      return;
+    }
+    try {
+      await Clipboard.setData(ClipboardData(text: copyText));
+    } catch (_) {}
+    if (!mounted) return;
+    ToastUtil.show('magnet_copied_resolving'.tr);
+    if (m.isEmpty && direct.isEmpty) return;
+    _magnetBusy = true;
+    try {
+      await prepareMagnetTask(
+        context, m,
+        play: false,
+        torrentUrl: direct,
+        infohash: ih,
+      );
+    } finally {
+      _magnetBusy = false;
+    }
+  }
+
+  /// 磁力条目：播放/下载都走「先选文件再下载」的边下边播流程。
+  /// 行内没有 magnet 链接时（仅存了 infohash）先跳转解析；无磁力则提示。
+  Future<void> _magnetPlayOrDownload(ExternalMediaItem item, {required bool play}) async {
+    if (_magnetBusy) return;
+    final magnet = item.magnetLink;
+    // 只有 .torrent 直链、没有 magnet 字符串时也能走 aria2 直连，不要提前拦掉
+    if (magnet.isEmpty && item.torrentUrl.isEmpty) {
+      ToastUtil.show('magnet_no_result'.tr);
+      return;
+    }
+    if (!mounted) return;
+    _magnetBusy = true;
+    try {
+      // 带上详情页解析出的 .torrent 直链与 infohash，优先让 aria2 直连取元数据
+      await prepareMagnetTask(
+        context, magnet,
+        play: play,
+        torrentUrl: item.torrentUrl,
+        infohash: item.infohash,
+      );
+    } finally {
+      _magnetBusy = false;
+    }
+  }
+
+  /// 磁力详情：打开站点详情页的图集图片 + 页内磁力链接（点图进入已有图集浏览器）。
+  Future<void> _openMagnetDetail(ExternalMediaItem item) async {
+    if (!mounted) return;
+    unawaited(_showMagnetDetailSheet(item));
+  }
+
+  Future<void> _showMagnetDetailSheet(ExternalMediaItem item) async {
+    final title = item.displayTitle;
+    final referer = item.detailUrl.isNotEmpty ? item.detailUrl : item.originUrl;
+    final detail = await ctrl.loadMagnetDetail(item);
+    if (!mounted) return;
+
+    Get.bottomSheet<void>(
+      SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.86),
+          child: Container(
+            decoration: BoxDecoration(
+              color: Theme.of(context).scaffoldBackgroundColor,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.info_outline, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Get.back(),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (detail.images.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 36),
+                            child: Text(
+                              'external_media_no_images'.tr,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Theme.of(context).hintColor),
+                            ),
+                          )
+                        else
+                          LayoutBuilder(
+                            builder: (ctx, constraints) {
+                              final avail = (constraints.maxWidth - 16)
+                                  .clamp(1.0, double.infinity);
+                              return GridView.builder(
+                                padding: const EdgeInsets.all(8),
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                gridDelegate: _fixedGridDelegate(
+                                  availableWidth: avail,
+                                  cardWidth: 150,
+                                  cardHeight: 188,
+                                  spacing: 6,
+                                ),
+                                itemCount: detail.images.length,
+                                itemBuilder: (ctx, i) {
+                              final img = _imgUrl(detail.images[i], referer: referer);
+                              return ClipRRect(
+                                borderRadius: BorderRadius.circular(6),
+                                child: Material(
+                                  color: Colors.grey.shade800,
+                                  child: InkWell(
+                                    onTap: () {
+                                      Get.back();
+                                      _pushGallery(
+                                        detail.images,
+                                        detail.title.isNotEmpty ? detail.title : title,
+                                        referer,
+                                        itemId: item.id,
+                                        initialIndex: i,
+                                      );
+                                    },
+                                    child: Image.network(
+                                      img,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) => const Icon(
+                                        Icons.broken_image_outlined,
+                                        color: Colors.white54,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                              );
+                            },
+                          ),
+                        // 页内磁力：图集对应的资源，可直接播放/下载
+                        if (detail.magnets.isNotEmpty) ...[
+                          const Divider(height: 1),
+                          ListView.builder(
+                            padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            itemCount: detail.magnets.length,
+                            itemBuilder: (ctx, i) {
+                              final e = detail.magnets[i];
+                              final mag = e.magnet.isNotEmpty ? e.magnet : item.magnetLink;
+                              return ListTile(
+                                dense: true,
+                                title: Text(
+                                  e.title.isNotEmpty ? e.title : item.displayTitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  e.size.isNotEmpty
+                                      ? e.size
+                                      : (e.infohash.isNotEmpty ? e.infohash : mag),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: mag.isEmpty
+                                    ? null
+                                    : Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(
+                                            tooltip: 'magnet_download_direct'.tr,
+                                            icon: const Icon(Icons.bolt),
+                                            onPressed: () async {
+                                              if (Get.isBottomSheetOpen == true) Get.back();
+                                              await Future<void>.delayed(
+                                                  const Duration(milliseconds: 150));
+                                              await _magnetDownloadDirect(
+                                                item,
+                                                magnet: mag,
+                                                torrentUrl: e.torrentUrl,
+                                                infohash: e.infohash,
+                                              );
+                                            },
+                                          ),
+                                          IconButton(
+                                            tooltip: 'magnet_copy_parse'.tr,
+                                            icon: const Icon(Icons.content_copy),
+                                            onPressed: () async {
+                                              if (Get.isBottomSheetOpen == true) Get.back();
+                                              await Future<void>.delayed(
+                                                  const Duration(milliseconds: 150));
+                                              await _magnetCopyAndParse(
+                                                item,
+                                                magnet: mag,
+                                                torrentUrl: e.torrentUrl,
+                                                infohash: e.infohash,
+                                              );
+                                            },
+                                          ),
+                                          IconButton(
+                                            tooltip: 'magnet_play'.tr,
+                                            icon: const Icon(Icons.play_circle_outline),
+                                            onPressed: () => unawaited(_detailMagnetAction(
+                                              mag, play: true,
+                                              torrentUrl: e.torrentUrl, infohash: e.infohash,
+                                            )),
+                                          ),
+                                          IconButton(
+                                            tooltip: 'magnet_download'.tr,
+                                            icon: const Icon(Icons.download_outlined),
+                                            onPressed: () => unawaited(_detailMagnetAction(
+                                              mag, play: false,
+                                              torrentUrl: e.torrentUrl, infohash: e.infohash,
+                                            )),
+                                          ),
+                                        ],
+                                      ),
+                              );
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      isScrollControlled: true,
+    );
+  }
+
+  Future<void> _detailMagnetAction(
+    String magnet, {
+    required bool play,
+    String torrentUrl = '',
+    String infohash = '',
+  }) async {
+    if (!mounted || _magnetBusy || (magnet.isEmpty && torrentUrl.isEmpty)) return;
+    _magnetBusy = true;
+    try {
+      // 详情底部面板是 GetX overlay：不先关掉会盖在随后打开的播放器之上，
+      // 挡住返回/关闭按钮，表现为「播放器关不掉」。
+      if (Get.isBottomSheetOpen == true) {
+        Get.back();
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+      if (!mounted) return;
+      // .torrent 直链 + infohash 一起传入：aria2 直连取元数据，跳过 DHT 慢解析
+      await prepareMagnetTask(
+        context, magnet,
+        play: play,
+        torrentUrl: torrentUrl,
+        infohash: infohash,
+      );
+    } finally {
+      _magnetBusy = false;
     }
   }
 
@@ -1056,12 +1766,14 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
     String title,
     String referer, {
     int itemId = 0,
+    int initialIndex = 0,
   }) {
     final galleryItems = _buildGalleryItems(images, title, referer, itemId: itemId);
+    final start = initialIndex.clamp(0, galleryItems.length - 1);
     if (DeviceUtils.isDesktop && Get.isRegistered<PcHomeController>()) {
       Get.find<PcHomeController>().openImageViewer(
         galleryItems,
-        0,
+        start < 0 ? 0 : start,
         downloadHandler: _downloadGalleryImage,
       );
       return;
@@ -1074,7 +1786,7 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
     galleryCtrl.configure(downloadHandler: _downloadGalleryImage);
     galleryCtrl.isControlsVisible.value = true;
     galleryCtrl.galleryItems = galleryItems;
-    galleryCtrl.galleryInitialIndex.value = 0;
+    galleryCtrl.galleryInitialIndex.value = start < 0 ? 0 : start;
     Get.to(() => const CustomGallery());
   }
 
@@ -1110,89 +1822,150 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
     }
   }
 
-  /// 打开图集/图片：立即用已缓存列表或封面占位进入图片浏览器，
-  /// 网页图集的分页解析放到后台进行，完成后原地替换为完整图集，不阻塞进入、不打断浏览。
+  static bool _sameImageList(List<String> a, List<String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  /// 把图集图片按顺序加入后台预加载队列（同一 URL 只加载一次），
+  /// 由 [_pumpGalleryPreload] 限并发拉取到内存/磁盘缓存，用户翻到任意一张即显。
+  void _preloadGalleryImages(List<String> images, String referer) {
+    if (_galleryPreloadQueued.length > 4096) _galleryPreloadQueued.clear();
+    for (final raw in images) {
+      final proxied = _imgUrl(raw, referer: referer);
+      if (proxied.isEmpty) continue;
+      if (!_galleryPreloadQueued.add(proxied)) continue;
+      _galleryPreloadQueue.add(proxied);
+    }
+    _pumpGalleryPreload();
+  }
+
+  void _pumpGalleryPreload() {
+    while (_galleryPreloadActive < _galleryPreloadConcurrency &&
+        _galleryPreloadQueue.isNotEmpty) {
+      final url = _galleryPreloadQueue.removeAt(0);
+      _galleryPreloadActive++;
+      unawaited(() async {
+        try {
+          await CustomExtendedImage.preload(url);
+        } finally {
+          _galleryPreloadActive--;
+          _pumpGalleryPreload();
+        }
+      }());
+    }
+  }
+
+  /// 打开图集/图片：立即用已缓存列表或封面占位进入图片浏览器；
+  /// 网页图集在后台渐进解析，每解析出一批图片就按顺序追加展示（边解析边看），
+  /// 同时把全部图片按顺序加入后台预加载缓存，不等用户翻到才加载。
   Future<void> _openGallery(ExternalMediaItem item) async {
     final seq = ++_galleryLoadSeq;
-    final cached = ctrl.cachedItemImages(item.id);
-    if (cached != null && cached.images.isNotEmpty) {
-      _pushGallery(
-        cached.images,
-        cached.title.isNotEmpty ? cached.title : item.displayTitle,
-        item.url,
-        itemId: item.id,
-      );
-      return;
-    }
     // 直链图片：本身就是唯一图片，立即展示
     if (item.isImage && !item.isPage) {
       _pushGallery(<String>[item.url], item.displayTitle, item.url, itemId: item.id);
       return;
     }
+    final cached = ctrl.cachedItemImages(item.id);
     final cover = item.coverUrl.isNotEmpty ? item.coverUrl : item.thumbUrl;
-    if (cover.isEmpty) {
-      // 没有封面可占位：只能等解析完成
-      ToastUtil.show('external_media_images_loading'.tr);
-      final res = await ctrl.loadItemImages(item, refresh: false);
-      if (!mounted) return;
-      final images = res?.images ?? const <String>[];
-      if (images.isEmpty) {
-        ToastUtil.show('external_media_no_images'.tr);
-        return;
-      }
-      final title = (res != null && res.title.isNotEmpty) ? res.title : item.displayTitle;
-      _pushGallery(images, title, item.url, itemId: item.id);
-      return;
-    }
+    var title = (cached != null && cached.title.isNotEmpty)
+        ? cached.title
+        : item.displayTitle;
+    var shown = <String>[];
+    var galleryOpened = false;
+    var parseGotImages = false;
 
-    final initialTitle = item.displayTitle;
-    // 先用封面占位立即进入图片浏览，图片列表在后台解析
-    _pushGallery(<String>[cover], initialTitle, item.url, itemId: item.id);
-    if (Get.isRegistered<CustomGalleryController>()) {
+    if (cached != null && cached.images.isNotEmpty) {
+      shown = List<String>.from(cached.images);
+      _pushGallery(shown, title, item.url, itemId: item.id);
+      galleryOpened = true;
+      _preloadGalleryImages(shown, item.url);
+      if (cached.complete) return;
+    } else if (cover.isNotEmpty) {
+      // 先用封面占位立即进入图片浏览，真实图片列表在后台解析后陆续替换/追加
+      shown = <String>[cover];
+      _pushGallery(shown, title, item.url, itemId: item.id);
+      galleryOpened = true;
+    } else {
+      // 没有封面可占位：先提示，解析出第一批图片后立即打开浏览
+      ToastUtil.show('external_media_images_loading'.tr);
+    }
+    if (galleryOpened && Get.isRegistered<CustomGalleryController>()) {
       CustomGalleryController.instance.loadingHint.value =
           'external_media_images_loading'.tr;
     }
-    try {
-      final imagesRes = await ctrl.loadItemImages(item, refresh: false);
-      var images = imagesRes?.images ?? const <String>[];
-      var title = (imagesRes != null && imagesRes.title.isNotEmpty)
-          ? imagesRes.title
-          : initialTitle;
-      // 没解析到图：可能是误放到图片区的视频页，再统一解析一次判断
-      if (images.isEmpty) {
-        final resolved = await ctrl.resolveItem(item);
-        if (resolved != null && resolved.isVideo) {
-          if (seq == _galleryLoadSeq && Get.isRegistered<CustomGalleryController>()) {
-            final galleryCtrl = CustomGalleryController.instance;
-            galleryCtrl.loadingHint.value = '';
-            galleryCtrl.closeGallery();
+
+    void applyImages(List<String> images, String newTitle, {required bool parsing}) {
+      if (images.isNotEmpty) {
+        parseGotImages = true;
+        if (!_sameImageList(shown, images)) {
+          shown = List<String>.from(images);
+          if (newTitle.isNotEmpty) title = newTitle;
+          if (seq == _galleryLoadSeq) {
+            if (galleryOpened) {
+              if (Get.isRegistered<CustomGalleryController>()) {
+                CustomGalleryController.instance.galleryItems =
+                    _buildGalleryItems(shown, title, item.url, itemId: item.id);
+              }
+            } else {
+              _pushGallery(shown, title, item.url, itemId: item.id);
+              galleryOpened = true;
+            }
           }
-          if (!mounted) return;
-          final idx = ctrl.gridItems.indexWhere((e) => e.id == item.id);
-          if (idx >= 0) await _playFromGrid(idx);
-          return;
-        }
-        if (resolved != null && resolved.images.isNotEmpty) {
-          images = resolved.images;
-          if (resolved.title.isNotEmpty) title = resolved.title;
+        } else if (newTitle.isNotEmpty) {
+          title = newTitle;
         }
       }
-      if (seq != _galleryLoadSeq || !Get.isRegistered<CustomGalleryController>()) return;
-      final galleryCtrl = CustomGalleryController.instance;
-      galleryCtrl.loadingHint.value = '';
-      if (images.isEmpty) {
-        if (mounted) ToastUtil.show('external_media_no_images'.tr);
-        return;
-      }
-      // 只解析出占位封面本身时无需替换
-      if (images.length == 1 && images.first == cover) return;
-      galleryCtrl.galleryItems = _buildGalleryItems(images, title, item.url, itemId: item.id);
-    } catch (_) {
       if (seq == _galleryLoadSeq && Get.isRegistered<CustomGalleryController>()) {
-        CustomGalleryController.instance.loadingHint.value = '';
+        CustomGalleryController.instance.loadingHint.value =
+            parsing ? 'external_media_images_loading'.tr : '';
       }
-      if (mounted) ToastUtil.show('external_media_resolve_failed'.tr);
     }
+
+    final done = await ctrl.streamItemImages(
+      item,
+      onUpdate: (res) {
+        // 每拿到一批新进度都把当前全部图片按顺序加入后台预加载（不依赖用户翻页）
+        if (res.images.isNotEmpty) _preloadGalleryImages(res.images, item.url);
+        applyImages(res.images, res.title, parsing: res.parsing);
+      },
+    );
+
+    if (!mounted || seq != _galleryLoadSeq) return;
+    if (done != null && done.images.isNotEmpty) {
+      _preloadGalleryImages(done.images, item.url);
+      applyImages(done.images, done.title, parsing: false);
+    }
+    if (Get.isRegistered<CustomGalleryController>()) {
+      CustomGalleryController.instance.loadingHint.value = '';
+    }
+
+    if (parseGotImages) return;
+
+    // 没解析到图：可能是误放到图片区的视频页，再统一解析一次判断
+    final resolved = await ctrl.resolveItem(item);
+    if (!mounted || seq != _galleryLoadSeq) return;
+    if (resolved != null && resolved.isVideo) {
+      if (Get.isRegistered<CustomGalleryController>()) {
+        final galleryCtrl = CustomGalleryController.instance;
+        galleryCtrl.loadingHint.value = '';
+        galleryCtrl.closeGallery();
+      }
+      final idx = ctrl.gridItems.indexWhere((e) => e.id == item.id);
+      if (idx >= 0) await _playFromGrid(idx);
+      return;
+    }
+    if (resolved != null && resolved.images.isNotEmpty) {
+      final t = resolved.title.isNotEmpty ? resolved.title : title;
+      _preloadGalleryImages(resolved.images, item.url);
+      applyImages(resolved.images, t, parsing: false);
+      return;
+    }
+    if (mounted) ToastUtil.show('external_media_no_images'.tr);
   }
 
   // ---------- 源管理 ----------
@@ -1215,13 +1988,8 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
         content: SizedBox(
           width: double.maxFinite,
           child: Obx(() {
-            final zone = ctrl.activeZone.value;
-            // 只展示当前分区的源（避免在图片区里混入视频区的源）
-            final roots = ctrl.sources
-                .where((s) =>
-                    s.isRoot &&
-                    (zone == ExternalZone.all || s.zone == zone))
-                .toList();
+            // 展示全部已添加的源（不限当前分区），旧添加的其它分区源也能在此修改/删除
+            final roots = ctrl.sources.where((s) => s.isRoot).toList();
             if (ctrl.sourcesLoading.value) {
               return const Center(child: CircularProgressIndicator());
             }
@@ -1387,6 +2155,9 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
     final err = (res['sync_error'] ?? '').toString();
     if (res['ok'] != true) {
       ToastUtil.show('operation_failed'.tr);
+    } else if (res['syncing'] == true) {
+      // 源已保存，解析在后台进行：内容会在网格里陆续显示
+      ToastUtil.show('external_media_saved_parsing_bg'.tr);
     } else if (err.isNotEmpty && total == 0) {
       ToastUtil.show('external_media_sync_failed'.tr);
     } else {
@@ -1412,15 +2183,18 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Obx(() => Row(children: [
+                Obx(() => Wrap(spacing: 6, runSpacing: 4, children: [
                   Text('external_media_zone'.tr),
-                  const SizedBox(width: 12),
-                  ...['video', 'short', 'image'].map((z) => Padding(
+                  const SizedBox(width: 6),
+                  ...[['video', 'external_media_zone_video'],
+                      ['short', 'external_media_zone_short'],
+                      ['image', 'external_media_zone_image'],
+                      ['magnet', 'external_media_zone_magnet']].map((z) => Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: ChoiceChip(
-                      label: Text(z),
-                      selected: selectedZone.value == z,
-                      onSelected: (_) => selectedZone.value = z,
+                      label: Text(z[1].tr),
+                      selected: selectedZone.value == z[0],
+                      onSelected: (_) => selectedZone.value = z[0],
                     ),
                   )),
                 ])),
@@ -1675,22 +2449,199 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
   }
 
   Future<void> _editDownloadRoot() async {
-    final c = TextEditingController(text: ctrl.downloadRoot.value);
-    final ok = await Get.dialog<bool>(
-      AlertDialog(
-        title: Text('external_media_set_root'.tr),
-        content: TextField(controller: c, decoration: InputDecoration(
-          hintText: '/volume1/nas/downloads', border: const OutlineInputBorder())),
-        actions: [
-          TextButton(onPressed: () => Get.back(result: false), child: Text('cancel'.tr)),
-          TextButton(onPressed: () => Get.back(result: true), child: Text('save'.tr)),
-        ],
-      ),
+    final picked = await showFolderPickerBottomSheet(
+      context,
+      multiSelect: false,
+      allowFileSelect: false,
     );
-    if (ok == true && c.text.trim().isNotEmpty) {
-      final saved = await ctrl.setDownloadRoot(c.text.trim());
-      ToastUtil.show(saved ? 'external_media_root_saved'.tr : 'operation_failed'.tr);
+    if (!mounted || picked == null || picked.isEmpty) return;
+    final root = picked.first.trim();
+    if (root.isEmpty) return;
+    final saved = await ctrl.setDownloadRoot(root);
+    if (!mounted) return;
+    ToastUtil.show(saved ? 'external_media_root_saved'.tr : 'operation_failed'.tr);
+  }
+
+  static String _fmtBytes(num? n) {
+    final v = (n ?? 0).toDouble();
+    if (v < 1024) return '${v.toStringAsFixed(0)} B';
+    if (v < 1024 * 1024) return '${(v / 1024).toStringAsFixed(1)} KB';
+    if (v < 1024 * 1024 * 1024) return '${(v / 1024 / 1024).toStringAsFixed(1)} MB';
+    return '${(v / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
+  }
+
+  /// 统一缓存管理：指定缓存根目录（选择模式）、查看各分区占用、按分区清理。
+  /// 用户诉求：缓存放一个可指定路径的统一目录，分区独立（图片/视频/短视频/磁力），
+  /// 方便直接清理，不强制限制大小（大了自己清）。
+  Future<void> _openCacheManageDialog() async {
+    await ctrl.loadCacheRoot();
+    if (!mounted) return;
+    const zoneLabels = <String, String>{
+      'image': 'external_media_cache_zone_image',
+      'video': 'external_media_cache_zone_video',
+      'short': 'external_media_cache_zone_short',
+      'magnet': 'external_media_cache_zone_magnet',
+    };
+    final clearing = ''.obs; // 空闲 ''；正在清理时为 'all' 或分区名
+    final clearMsg = ''.obs;
+
+    Future<void> runClear(String zone) async {
+      if (clearing.value.isNotEmpty) return;
+      clearing.value = zone.isEmpty ? 'all' : zone;
+      clearMsg.value = '';
+      try {
+        final r = await ctrl.clearCache(zone: zone);
+        if (r.isEmpty) {
+          clearMsg.value = 'operation_failed'.tr;
+        } else {
+          final deleted = (r['deleted'] ?? 0) as num;
+          final failed = (r['failed'] ?? 0) as num;
+          final remaining = (r['remaining'] ?? 0) as num;
+          if (failed == 0 && remaining == 0) {
+            clearMsg.value = '${'external_media_cache_cleared'.tr} · $deleted';
+          } else {
+            clearMsg.value =
+                '${'external_media_cache_cleared'.tr} $deleted · ${'external_media_cache_clear_partial'.tr} $remaining';
+          }
+        }
+        ToastUtil.show(clearMsg.value);
+      } finally {
+        clearing.value = '';
+      }
     }
+
+    Get.dialog(
+      Obx(() {
+        final busy = clearing.value.isNotEmpty;
+        return AlertDialog(
+          title: Text('external_media_cache_manage'.tr),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${'external_media_cache_root'.tr}:'),
+                const SizedBox(height: 4),
+                Text(
+                  ctrl.cacheRoot.value.isEmpty ? '-' : ctrl.cacheRoot.value,
+                  style: const TextStyle(fontSize: 12),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final picked = await showFolderPickerBottomSheet(
+                          context,
+                          multiSelect: false,
+                          allowFileSelect: false,
+                        );
+                        if (picked == null || picked.isEmpty) return;
+                        final root = picked.first.trim();
+                        if (root.isEmpty) return;
+                        final ok = await ctrl.setCacheRoot(root);
+                        ToastUtil.show(ok
+                            ? 'external_media_root_saved'.tr
+                            : 'operation_failed'.tr);
+                      },
+                      icon: const Icon(Icons.folder_open, size: 16),
+                      label: Text('external_media_set_root'.tr),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () async {
+                        final ok = await ctrl.setCacheRoot('');
+                        ToastUtil.show(ok
+                            ? 'external_media_root_saved'.tr
+                            : 'operation_failed'.tr);
+                      },
+                      child: Text('external_media_cache_reset_default'.tr),
+                    ),
+                  ],
+                ),
+                const Divider(),
+                ...zoneLabels.entries.map((e) {
+                  final z = e.key;
+                  final info = ctrl.cacheZones[z];
+                  final bytes = (info?['bytes'] ?? 0) as num;
+                  final files = (info?['files'] ?? 0) as num;
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(e.value.tr,
+                                  style: const TextStyle(fontSize: 13)),
+                              Text(
+                                '${_fmtBytes(bytes)} · $files ${'external_media_cache_files'.tr}',
+                                style: const TextStyle(fontSize: 11, color: Colors.grey),
+                              ),
+                            ],
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: busy ? null : () => runClear(z),
+                          child: clearing.value == z
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const SizedBox(
+                                      width: 12,
+                                      height: 12,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'external_media_cache_clearing'.tr,
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                  ],
+                                )
+                              : Text('external_media_cache_clear'.tr),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+                if (clearMsg.value.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    clearMsg.value,
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => runClear(''),
+              child: clearing.value == 'all'
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'external_media_cache_clearing'.tr,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ],
+                    )
+                  : Text('external_media_cache_clear_all'.tr),
+            ),
+            TextButton(onPressed: () => Get.back(), child: Text('close'.tr)),
+          ],
+        );
+      }),
+    );
   }
 
   /// 编辑外链代理地址：填 NAS 上代理监听地址（如 127.0.0.1:7890），空=自动检测；
@@ -1793,6 +2744,7 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
                       _importZoneChip(selectedZone, 'image', 'external_media_zone_image'.tr),
                       _importZoneChip(selectedZone, 'video', 'external_media_zone_video'.tr),
                       _importZoneChip(selectedZone, 'short', 'external_media_zone_short'.tr),
+                        _importZoneChip(selectedZone, 'magnet', 'external_media_zone_magnet'.tr),
                     ],
                   )),
                   const SizedBox(height: 10),
@@ -1897,6 +2849,8 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
         return Icons.movie_outlined;
       case 'short':
         return Icons.smartphone_outlined;
+      case 'magnet':
+        return Icons.travel_explore;
       default:
         return Icons.link;
     }
@@ -1928,6 +2882,7 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
     final urlCtrl = TextEditingController(text: r.url);
     final nameCtrl = TextEditingController(text: r.name);
     final selectedZone = (r.zone.isEmpty ? 'auto' : r.zone).obs;
+    final saving = false.obs;
     Get.dialog(
       AlertDialog(
         title: Text('external_media_link_edit'.tr),
@@ -1946,6 +2901,7 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
                         _importZoneChip(selectedZone, 'image', 'external_media_zone_image'.tr),
                         _importZoneChip(selectedZone, 'video', 'external_media_zone_video'.tr),
                         _importZoneChip(selectedZone, 'short', 'external_media_zone_short'.tr),
+                        _importZoneChip(selectedZone, 'magnet', 'external_media_zone_magnet'.tr),
                       ],
                     )),
                 const SizedBox(height: 10),
@@ -1971,24 +2927,48 @@ class _ExternalMediaAppViewState extends State<ExternalMediaAppView>
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Get.back(), child: Text('cancel'.tr)),
           TextButton(
-            onPressed: () async {
-              final url = urlCtrl.text.trim();
-              if (url.isEmpty) return;
-              final res = await ctrl.saveLink(
-                id: r.id,
-                url: url,
-                zone: selectedZone.value == 'auto' ? '' : selectedZone.value,
-                name: nameCtrl.text.trim(),
-              );
-              if (!mounted) return;
-              Get.back();
-              ToastUtil.show('external_media_link_saved'
-                  .trParams({'added': '${res['added'] ?? 0}'}));
-            },
-            child: Text('save'.tr),
-          ),
+              onPressed: saving.value ? null : () => Get.back(),
+              child: Text('cancel'.tr)),
+          Obx(() => TextButton(
+                onPressed: saving.value
+                    ? null
+                    : () async {
+                        final url = urlCtrl.text.trim();
+                        if (url.isEmpty) return;
+                        saving.value = true;
+                        Map<String, dynamic> res;
+                        try {
+                          res = await ctrl.saveLink(
+                            id: r.id,
+                            url: url,
+                            zone: selectedZone.value == 'auto'
+                                ? ''
+                                : selectedZone.value,
+                            name: nameCtrl.text.trim(),
+                          );
+                        } catch (_) {
+                          res = {'ok': false, 'added': 0};
+                        } finally {
+                          saving.value = false;
+                        }
+                        if (!mounted) return;
+                        Get.back();
+                        if (res['ok'] == true) {
+                          ToastUtil.show('external_media_link_saved'
+                              .trParams({'added': '${res['added'] ?? 0}'}));
+                        } else {
+                          ToastUtil.show('operation_failed'.tr);
+                        }
+                      },
+                child: saving.value
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text('save'.tr),
+              )),
         ],
       ),
     );

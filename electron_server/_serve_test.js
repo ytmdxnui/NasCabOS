@@ -14,17 +14,63 @@ if (typeof process.send !== 'function') {
     securityAuthSuccess: () => ({ ok: true }),
     securityBanIp: () => ({ ok: true, blacklisted: true, entry: null }),
   };
+  // libtorrent 边下边播：真实环境里这些消息是主进程 initMsgUtil 转发给
+  // msgHandler/libtorrent.js 的；测试端没有主进程转发，这里在进程内直接接上，
+  // 否则 libtorrentService.ipcRequest 永远收不到响应，接口全部超时。
+  const libtorrentTypes = new Set([
+    'startLibtorrent', 'stopLibtorrent', 'getLibtorrentStatus',
+    'getAria2Status', 'aria2Offload', 'aria2Cancel',
+    'aria2DownloadAdd', 'aria2DownloadList', 'aria2DownloadAction',
+    'aria2TorrentAdd',
+    'ed2kStatus', 'ed2kDownloads', 'ed2kAdd', 'ed2kAction',
+    'ed2kNetwork', 'ed2kSearch', 'ed2kSearchResults',
+    'ed2kServersUpdate', 'ed2kServers', 'ed2kKadBootstrap',
+  ]);
+  let libtorrentBridge = null;
+  const getLibtorrentBridge = () => {
+    if (libtorrentBridge) return libtorrentBridge;
+    const handlers = require('./src/msgHandler/libtorrent');
+    const { getSingletonWorkerManager } = require('./src/workers/singletonWorkerManager');
+    const Logger = require('./src/utils/logger');
+    // handlers 通过 expressWorker.send 回包；ipcRequest 监听的是 process 的 message 事件
+    const expressWorker = { send: (message) => setImmediate(() => process.emit('message', message)) };
+    libtorrentBridge = {
+      handlers,
+      ctx: {
+        expressWorker,
+        singletonWorkerManager: getSingletonWorkerManager(),
+        initUtil: { pathCache: process.env.PATH_CACHE || '' },
+        Logger,
+      },
+    };
+    return libtorrentBridge;
+  };
   process.send = (msg) => {
     if (!msg || !msg.type) return;
     const responder = securityResponders[msg.type];
-    if (!responder) return;
-    const data = responder(msg.data || {});
-    setImmediate(() => {
-      process.emit('message', {
-        type: msg.type + 'Response',
-        data: { requestId: msg.data && msg.data.requestId, ...data },
+    if (responder) {
+      const data = responder(msg.data || {});
+      setImmediate(() => {
+        process.emit('message', {
+          type: msg.type + 'Response',
+          data: { requestId: msg.data && msg.data.requestId, ...data },
+        });
       });
-    });
+      return;
+    }
+    if (libtorrentTypes.has(msg.type)) {
+      try {
+        const { handlers, ctx } = getLibtorrentBridge();
+        const handler = handlers[msg.type];
+        if (typeof handler === 'function') {
+          handler({ ...ctx, message: msg });
+        }
+      } catch (e) {
+        try {
+          require('./src/utils/logger').error('[serve] libtorrent bridge failed', e);
+        } catch (_) {}
+      }
+    }
   };
 }
 
@@ -38,7 +84,23 @@ const http = require('http');
   const app = require('./src/api/app');
   const http = require('http');
   const os = require('os');
-  const server = http.createServer(app);
+  // 临时诊断：记录图片代理请求（目标URL + 响应状态），排查「另存为弹窗」是否走了代理。
+  const server = http.createServer((req, res) => {
+    if (req.url && req.url.indexOf('/api/') >= 0) {
+      const tag = new Date().toISOString().slice(11, 23);
+      let target = '';
+      try { target = new URL(req.url, 'http://x').searchParams.get('url') || ''; } catch (_) {}
+      const isImg = req.url.indexOf('image_proxy') >= 0;
+      const fs = require('fs');
+      const logf = path.join(__dirname, '..', 'tmp', 'tts3', 'reqdiag.log');
+      const line = '[diag] ' + tag + ' ' + (isImg ? 'IMG_REQ ' + target.slice(0, 130) : req.method + ' ' + req.url.slice(0, 90)) + '\n';
+      try { fs.appendFileSync(logf, line); } catch (_) {}
+      res.on('finish', () => {
+        try { fs.appendFileSync(logf, '[diag] ' + tag + ' RES ' + res.statusCode + ' ' + (isImg ? (res.getHeader('content-type') || '') : '') + '\n'); } catch (_) {}
+      });
+    }
+    app(req, res);
+  });
   const PORT = 6789;
   // 监听 0.0.0.0：同机（127.0.0.1）、模拟器/局域网真机都能连
   server.listen(PORT, '0.0.0.0', () => {

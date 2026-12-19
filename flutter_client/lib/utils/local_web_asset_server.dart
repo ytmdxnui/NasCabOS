@@ -211,7 +211,8 @@ class LocalWebAssetServer {
       var fetched = VideoRangeCacheManager.instance
           .cachedPrefixBytesForSession(sessionKey, maxBytes: bytes);
       // 缓存层单次上游 Range 最多 4MB，所以按块预取，否则大码率视频只能缓存第一块。
-      const chunkBytes = 4 * 1024 * 1024;
+      // 块大小抬到 8MB：减少往返次数，大前缀能更快喂满（缓存层自身会再按 4MB 切）。
+      const chunkBytes = 8 * 1024 * 1024;
       while (fetched < bytes) {
         final length = bytes - fetched < chunkBytes
             ? bytes - fetched

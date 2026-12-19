@@ -13,6 +13,13 @@ const { URL } = require('url');
 const renderer = require('./externalPageRenderer');
 const netUtil = require('./externalNetUtil');
 const { isChallengeHtml: isChallengePageHtml } = require('./externalPageRenderCore');
+// 声明式站点规则引擎：命中规则走配置解析，未命中则继续走下面的通用嗅探
+const siteRules = require('./externalSiteRules');
+try {
+  siteRules.setRules(require('./externalSiteRules.config.js'));
+} catch (e) {
+  // 规则配置损坏不应导致解析器整体不可用
+}
 
 const MAX_BYTES = 3 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
@@ -58,6 +65,15 @@ function extractUrlAuth(url) {
 function fetchRaw(url, opts = {}) {
   const timeoutMs = opts.timeoutMs || TIMEOUT_MS;
   const maxBytes = opts.maxBytes || MAX_BYTES;
+  const method = String(opts.method || 'GET').toUpperCase();
+  // 规则引擎 http 抽取器可能以 POST 调站点 JSON 接口（如播放地址接口）；
+  // 默认 GET 且不传 body 时与原有行为完全一致。
+  const reqBody =
+    method !== 'GET' && method !== 'HEAD' && opts.body != null && opts.body !== ''
+      ? Buffer.isBuffer(opts.body)
+        ? opts.body
+        : Buffer.from(String(opts.body), 'utf8')
+      : null;
   let target;
   try {
     target = new URL(String(url || '').trim());
@@ -100,8 +116,16 @@ function fetchRaw(url, opts = {}) {
           u,
           Object.assign(
             {
-              method: 'GET',
-              headers: Object.assign({}, BROWSER_HEADERS, authHeader ? { Authorization: authHeader } : {})
+              method,
+              // 规则可通过 opts.headers 注入自定义请求头（如 Referer / Cookie / X-Requested-With）；
+              // 不传时行为与原来完全一致。
+              headers: Object.assign(
+                {},
+                BROWSER_HEADERS,
+                reqBody ? { 'Content-Length': reqBody.length } : {},
+                opts.headers && typeof opts.headers === 'object' ? opts.headers : {},
+                authHeader ? { Authorization: authHeader } : {}
+              )
             },
             netUtil.requestOptionsForRoute(u, route)
           ),
@@ -183,7 +207,7 @@ function fetchRaw(url, opts = {}) {
         try { req.destroy(new Error('timeout')); } catch (_) {}
       });
       req.on('error', () => cb({ retryable: true, result: null }));
-      req.end();
+      req.end(reqBody || undefined);
     };
 
     const run = u => {
@@ -961,6 +985,19 @@ async function fetchAlbum(url, opts = {}) {
   const images = [];
   const seen = new Set();
   let pages = 0;
+  // 每解析完一页就把当前累计结果回调给调用方（用于渐进入库/前端边解析边展示）
+  const emitPage = (finalUrl) => {
+    if (typeof opts.onPage !== 'function' || !images.length) return;
+    try {
+      opts.onPage({
+        title,
+        cover: cover || images[0] || '',
+        images: images.slice(),
+        pages,
+        finalUrl: finalUrl || current,
+      });
+    } catch (_) {}
+  };
   try {
     while (current && pages < maxPages && !visited.has(current) && images.length < maxImages) {
       visited.add(current);
@@ -974,6 +1011,7 @@ async function fetchAlbum(url, opts = {}) {
       if (p.imageOnly) {
         if (!seen.has(p.cover)) { seen.add(p.cover); images.push(p.cover); }
         cover = cover || p.cover;
+        emitPage(p.finalUrl);
         break;
       }
       if (!p.html) break;
@@ -987,6 +1025,7 @@ async function fetchAlbum(url, opts = {}) {
         images.push(u);
         if (images.length >= maxImages) break;
       }
+      if (images.length > before) emitPage(p.finalUrl);
       // 后续页没有任何新图 → 不再是同一图集，停止
       if (pages > 1 && images.length === before) break;
       const next = findNextPage(p.html, p.finalUrl);
@@ -1017,15 +1056,24 @@ function parseShuaConfig(html, baseUrl) {
     const h = m[1].replace(/\/+$/, '');
     if (h && !hosts.includes(h)) hosts.push(h);
   }
-  const txtM = src.match(/(?:SHORT_TXT_BASE|LAND_TXT_BASE)\s*=\s*['"`]([^'"`]+)['"`]/);
-  if (!hosts.length || !txtM) return null;
-  let txtBase = '';
-  try {
-    txtBase = new URL(txtM[1], baseUrl).toString();
-  } catch (_) {
-    return null;
-  }
-  if (!txtBase.endsWith('/')) txtBase += '/';
+  // 部分刷视频站支持「横屏/竖屏切换」，分别用 SHORT_TXT_BASE（竖屏）与 LAND_TXT_BASE（横屏）
+  // 两条独立分块文本 feed 拉对应方向的视频。两条都要解析出来；只有单一 feed 的普通站点维持原行为。
+  const resolveBase = (raw) => {
+    if (!raw) return '';
+    try {
+      let b = new URL(raw, baseUrl).toString();
+      if (!b.endsWith('/')) b += '/';
+      return b;
+    } catch (_) {
+      return '';
+    }
+  };
+  const shortM = src.match(/SHORT_TXT_BASE\s*=\s*['"`]([^'"`]+)['"`]/);
+  const landM = src.match(/LAND_TXT_BASE\s*=\s*['"`]([^'"`]+)['"`]/);
+  const shortTxtBase = resolveBase(shortM && shortM[1]);
+  const landTxtBase = resolveBase(landM && landM[1]);
+  const txtBase = shortTxtBase || landTxtBase;
+  if (!hosts.length || !txtBase) return null;
   // 页面脚本里常直接写着访问分块文本用的账号密码，链接里没带凭据时用它兜底
   let pageUser = '';
   let pagePass = '';
@@ -1035,7 +1083,7 @@ function parseShuaConfig(html, baseUrl) {
     pageUser = uM[1];
     pagePass = pM[1];
   }
-  return { hosts, txtBase, finalUrl: baseUrl, pageUser, pagePass };
+  return { hosts, txtBase, shortTxtBase, landTxtBase, finalUrl: baseUrl, pageUser, pagePass };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1079,46 +1127,60 @@ async function loadShuaEntries(html, baseUrl, opts = {}) {
   const maxEntries = Math.max(1, Math.min(3000, Number(opts.maxEntries) || 1500));
   const entries = [];
   const seen = new Set();
-  let emptyStreak = 0;
 
-  for (let idx = 1; idx <= maxChunks && entries.length < maxEntries && emptyStreak < 3; idx++) {
-    const fileName = String(idx).padStart(6, '0') + '.txt';
-    const res = await fetchRawRetry(
-      cfg.txtBase + fileName,
-      Object.assign({ auth: auth || undefined, timeoutMs: 12000 }, {})
-    );
-    if (!res || !res.body) {
-      // 网络抖动与 404 都算未命中；连续 3 个分块没有内容才停止探测
-      emptyStreak++;
-      if (res && (res.statusCode === 401 || res.statusCode === 403) && cfg.pageUser) {
-        // 凭据可能已变：页面脚本里的账号再试一次，成功则更新后续分块使用的凭据
-        const altAuth = { user: cfg.pageUser, pass: cfg.pagePass || '' };
-        const retry = await fetchRawRetry(cfg.txtBase + fileName, { auth: altAuth, timeoutMs: 12000 });
-        const text2 = retry && retry.body ? decodeBody(retry) : '';
-        const lines2 = text2.split(/\r?\n/).map(x => x.trim()).filter(x => x && !x.startsWith('#'));
-        if (lines2.length) {
-          emptyStreak = 0;
-          auth = altAuth;
-          for (const line of lines2) pushLine(line);
+  // 各方向对应的分块文本 feed：竖屏优先，其次横屏。普通单 feed 站点只会有一个。
+  // 只有「同时存在横/竖两条 feed」时才按方向打上名义宽高（供 getFeed 过滤精确命中）；
+  // 单 feed 站点保持原行为（不标注、宽高留 0，交给 backfillDimensions 用 ffprobe 真实探测），
+  // 以免把其它源的竖屏内容误标成某个固定方向而影响原本正常的播放。
+  const feeds = [];
+  const hasShort = !!cfg.shortTxtBase;
+  const hasLand = !!(cfg.landTxtBase && cfg.landTxtBase !== cfg.shortTxtBase);
+  const dualFeed = hasShort && hasLand;
+  if (hasShort) feeds.push({ base: cfg.shortTxtBase, orientation: dualFeed ? 'portrait' : '', width: dualFeed ? 720 : 0, height: dualFeed ? 1280 : 0, count: 0 });
+  if (hasLand) feeds.push({ base: cfg.landTxtBase, orientation: dualFeed ? 'landscape' : '', width: dualFeed ? 1280 : 0, height: dualFeed ? 720 : 0, count: 0 });
+
+  for (const feed of feeds) {
+    let curAuth = auth;
+    let emptyStreak = 0;
+    for (let idx = 1; idx <= maxChunks && feed.count < maxEntries && emptyStreak < 3; idx++) {
+      const fileName = String(idx).padStart(6, '0') + '.txt';
+      const res = await fetchRawRetry(
+        feed.base + fileName,
+        Object.assign({ auth: curAuth || undefined, timeoutMs: 12000 }, {})
+      );
+      if (!res || !res.body) {
+        // 网络抖动与 404 都算未命中；连续 3 个分块没有内容才停止探测
+        emptyStreak++;
+        if (res && (res.statusCode === 401 || res.statusCode === 403) && cfg.pageUser) {
+          // 凭据可能已变：页面脚本里的账号再试一次，成功则更新后续分块使用的凭据
+          const altAuth = { user: cfg.pageUser, pass: cfg.pagePass || '' };
+          const retry = await fetchRawRetry(feed.base + fileName, { auth: altAuth, timeoutMs: 12000 });
+          const text2 = retry && retry.body ? decodeBody(retry) : '';
+          const lines2 = text2.split(/\r?\n/).map(x => x.trim()).filter(x => x && !x.startsWith('#'));
+          if (lines2.length) {
+            emptyStreak = 0;
+            curAuth = altAuth;
+            for (const line of lines2) pushLine(line, feed, curAuth);
+          }
         }
+        continue;
       }
-      continue;
+      const text = decodeBody(res);
+      const lines = text
+        .split(/\r?\n/)
+        .map(x => x.trim())
+        .filter(x => x && !x.startsWith('#'));
+      if (!lines.length) {
+        emptyStreak++;
+        continue;
+      }
+      emptyStreak = 0;
+      for (const line of lines) pushLine(line, feed, curAuth);
     }
-    const text = decodeBody(res);
-    const lines = text
-      .split(/\r?\n/)
-      .map(x => x.trim())
-      .filter(x => x && !x.startsWith('#'));
-    if (!lines.length) {
-      emptyStreak++;
-      continue;
-    }
-    emptyStreak = 0;
-    for (const line of lines) pushLine(line);
   }
 
-  function pushLine(line) {
-    if (entries.length >= maxEntries) return;
+  function pushLine(line, feed, feedAuth) {
+    if (feed.count >= maxEntries) return;
     let path = line;
     let host = cfg.hosts[0];
     if (/^https?:\/\//i.test(line)) {
@@ -1136,9 +1198,9 @@ async function loadShuaEntries(html, baseUrl, opts = {}) {
     let full = '';
     try {
       const hu = new URL(host);
-      if (auth && !hu.username) {
-        hu.username = auth.user;
-        hu.password = auth.pass;
+      if (feedAuth && !hu.username) {
+        hu.username = feedAuth.user;
+        hu.password = feedAuth.pass;
       }
       full = hu.toString().replace(/\/+$/, '') + path;
     } catch (_) {
@@ -1146,6 +1208,7 @@ async function loadShuaEntries(html, baseUrl, opts = {}) {
     }
     if (seen.has(full)) return;
     seen.add(full);
+    feed.count++;
     const cleanPath = path.split('?')[0].replace(/^\/+/, '').replace(/\.[a-z0-9]+$/i, '');
     const segs = cleanPath.split('/').filter(Boolean);
     const title = segs.slice(-2).join('-') || cleanPath || 'video-' + entries.length;
@@ -1154,6 +1217,9 @@ async function loadShuaEntries(html, baseUrl, opts = {}) {
       title,
       cover: '',
       mediaType: /\.m3u8(\?|#|$)/i.test(path) ? 'hls' : 'video',
+      orientation: feed.orientation,
+      width: feed.width,
+      height: feed.height,
     });
   }
 
@@ -1162,7 +1228,42 @@ async function loadShuaEntries(html, baseUrl, opts = {}) {
 }
 
 /** 判定一页 HTML 属于：刷视频站点 / 列表页 / 视频详情 / 图集详情；判断不出内容时返回 null（供渲染兜底重试）。 */
+/**
+ * 统一解析入口：所有页面判定都先经过规则引擎（站点规则优先 → 内置嗅探兜底）。
+ * 规则引擎遍历所有适用规则，命中站点规则则用它，否则最后由 fallback 规则调用
+ * builtinAnalyze（即原来的内置嗅探逻辑），从而所有解析路径都是「规则驱动」。
+ */
 async function analyzeSitePage(page, o, requestUrl) {
+  const html = page.html;
+  const base = page.finalUrl || requestUrl;
+  const helpers = {
+    fetchText: (url, fetchOpts = {}) => {
+      const auth = fetchOpts.auth || (o && o._auth) || page.auth || null;
+      return fetchRawRetry(url, Object.assign({ auth: auth || undefined, timeoutMs: 12000 }, fetchOpts)).then(
+        (res) => (res && res.body ? decodeBody(res) : '')
+      );
+    },
+    builtinAnalyze: (p, opts, u) => builtinAnalyze(p, opts, u),
+    decodeEntities,
+    cleanText,
+    unescapeJsUrl,
+    normalizeImageUrl,
+  };
+  try {
+    // 完全信任引擎：内置嗅探本身已是配置里的 fallback 规则（可开关、可调优先级）。
+    // 引擎返回 null 表示所有适用规则都无结果（或被禁用），由 fetchSite 触发浏览器渲染重试。
+    return await siteRules.resolve(
+      { html, base, url: requestUrl || base, opts: o, page },
+      helpers
+    );
+  } catch (_) {
+    // 引擎本身异常（非规则无结果）时返回 null，交由上层渲染兜底。
+    return null;
+  }
+}
+
+/** 内置通用嗅探（规则引擎的 fallback 策略目标）：保留原有全部分页/媒体/图集判定逻辑。 */
+async function builtinAnalyze(page, o, requestUrl) {
   const html = page.html;
   const base = page.finalUrl || requestUrl;
 
@@ -1378,12 +1479,28 @@ async function fetchSitePage(url, opts = {}) {
 function detectPagination(html, baseUrl) {
   const next = findNextPage(html, baseUrl);
   if (!next) return { template: '', total: 0, certain: false };
-  // 找 next URL 中值为 2 的数字段（从第 1 页跳到第 2 页，页码就是 2），退化取最后一个数字段
+  // 找 next URL 中值为 2 的数字段（从第 1 页跳到第 2 页，页码就是 2）。
+  // 关键点：像 u9a9 的 /?type=2&p=2 里有两个「2」，必须选真正的页码参数（p/page/...），
+  // 否则会生成 /?type={n}&p=2 这种永远翻不动的模板（历史 bug：下拉无法解析下一页）。
   const runs = [];
   const re = /\d+/g;
   let m;
   while ((m = re.exec(next))) runs.push({ s: m.index, e: m.index + m[0].length, v: parseInt(m[0], 10) });
-  const target = runs.find(r => r.v === 2) || runs[runs.length - 1];
+  // 页码参数优先级（出现在数字段之前的 key）：p/page/page_no/pageNum/pn 等；
+  // 排除 type/cat/cid/id 这类内容分类参数。
+  const PAGE_KEY_RE = /(?:^|[?&])(p|page|page_no|pageno|page_num|pagenum|pageNumber|pn|pg|offset|start)\s*=\s*[^0-9]*$/i;
+  const NON_PAGE_KEY_RE = /(?:^|[?&])(type|cat|cate|category|cid|id|tid|sort|class|kind)\s*=\s*[^0-9]*$/i;
+  const isPageRun = (r) => {
+    const before = next.slice(0, r.s);
+    return PAGE_KEY_RE.test(before) && !NON_PAGE_KEY_RE.test(before);
+  };
+  // 1) 值为 2 且位于页码参数之后；2) 仅值为 2（取最靠后的，避开 type=2 这类前置分类）；
+  // 3) 页码参数位置的任意数字段；4) 最后一个数字段兜底。
+  const target =
+    runs.find(r => r.v === 2 && isPageRun(r)) ||
+    runs.filter(r => r.v === 2).sort((a, b) => b.s - a.s)[0] ||
+    runs.find(r => isPageRun(r)) ||
+    runs[runs.length - 1];
   if (!target) return { template: '', total: 0, certain: false };
   const template = next.slice(0, target.s) + '{n}' + next.slice(target.e);
   // 同构链接里的最大页码
@@ -1416,6 +1533,16 @@ function pageUrlFromTemplate(template, n) {
   return t.replace('{n}', String(Math.max(1, Math.trunc(n) || 1)));
 }
 
+/** 重新加载站点解析规则配置（改配置后无需重启解析器）。 */
+function reloadSiteRules() {
+  try {
+    delete require.cache[require.resolve('./externalSiteRules.config.js')];
+    return siteRules.setRules(require('./externalSiteRules.config.js'));
+  } catch (_) {
+    return 0;
+  }
+}
+
 module.exports = {
   fetchPage,
   fetchSite,
@@ -1430,5 +1557,11 @@ module.exports = {
   fetchRaw,
   decodeBody,
   normalizeImageUrl,
+  siteRules,
+  reloadSiteRules,
+  // 供 magnetScraper 等兄弟模块复用的文本/属性解析工具
+  cleanText,
+  parseAttrs,
+  decodeEntities,
   isChallengeHtml: isChallengePageHtml,
 };

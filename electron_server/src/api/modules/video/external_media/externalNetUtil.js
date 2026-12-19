@@ -1,6 +1,8 @@
 'use strict';
 
 const { execFileSync } = require('child_process');
+const { Agent: HttpAgent } = require('http');
+const { Agent: HttpsAgent } = require('https');
 const { HttpProxyAgent } = require('http-proxy-agent');
 const { HttpsProxyAgent } = require('https-proxy-agent');
 
@@ -27,7 +29,19 @@ function setCustomProxy(raw) {
   _customProxy = _normalizeProxy(raw);
   _cached = { at: 0, url: '' };
   _routeCache.clear();
+  _destroyProxyAgents();
   return _customProxy;
+}
+
+/** 代理地址变化时释放旧代理连接（避免旧代理的隧道连接一直占着） */
+function _destroyProxyAgents() {
+  try {
+    for (const a of _proxyAgents.values()) {
+      try { a.destroy(); } catch (_) {}
+    }
+  } catch (_) {}
+  _proxyAgents.clear();
+  _proxyAgentsKey = '';
 }
 
 function getCustomProxy() {
@@ -38,6 +52,13 @@ function getCustomProxy() {
 function initCustomProxy(raw) {
   _customProxy = _normalizeProxy(raw);
   return _customProxy;
+}
+
+/** 同步自定义代理（仅值变化时更新并清空路由缓存，供多 worker 刷新配置使用）。 */
+function syncCustomProxy(raw) {
+  const next = _normalizeProxy(raw);
+  if (next === _customProxy) return _customProxy;
+  return setCustomProxy(next);
 }
 
 /** 当前生效的代理地址（自定义 > 环境变量 > Windows 系统代理），以及三处检测值，便于界面诊断。 */
@@ -132,9 +153,26 @@ function _hostOf(targetUrl) {
   }
 }
 
-const _agents = new Map();
 const ROUTE_TTL_MS = 10 * 60 * 1000;
 const _routeCache = new Map(); // hostname -> { route: 'direct'|'proxy', at }
+
+// 外链代理/直连统一复用连接：浏览器播放 HLS 时一个视频有几十个分片请求，
+// Node 默认 proxy agent 每次请求都新建 TCP + CONNECT 隧道 + TLS 握手（每条多 0.5~1.5s），
+// 直连在旧版本 Node 上默认也是短连接；这里统一开启 keep-alive 并限制连接数。
+const AGENT_OPTS = {
+  keepAlive: true,
+  keepAliveMsecs: 60000,
+  // 拉满速度：单 host 并发连接从 64 提到 256（HLS 分片/图集图片可同时多条）
+  maxSockets: 256,
+  maxFreeSockets: 64,
+  scheduling: 'lifo',
+};
+const _directHttpAgent = new HttpAgent(AGENT_OPTS);
+const _directHttpsAgent = new HttpsAgent(AGENT_OPTS);
+_directHttpAgent.on('error', () => {});
+_directHttpsAgent.on('error', () => {});
+const _proxyAgents = new Map();
+let _proxyAgentsKey = '';
 
 /** 该地址是否有可用的系统/环境代理（本机地址永远没有）。 */
 function hasProxyFor(targetUrl) {
@@ -184,22 +222,42 @@ function getProxyAgentForUrl(targetUrl) {
   const proxy = getSystemProxyUrl();
   if (!proxy) return undefined;
   const isHttp = u.protocol === 'http:';
+  if (proxy !== _proxyAgentsKey) {
+    _destroyProxyAgents();
+    _proxyAgentsKey = proxy;
+  }
   const key = (isHttp ? 'http|' : 'https|') + proxy;
-  if (_agents.has(key)) return _agents.get(key);
+  if (_proxyAgents.has(key)) return _proxyAgents.get(key);
   let agent;
   try {
-    agent = isHttp ? new HttpProxyAgent(proxy) : new HttpsProxyAgent(proxy);
+    const Ctor = isHttp ? HttpProxyAgent : HttpsProxyAgent;
+    agent = new Ctor(proxy, AGENT_OPTS);
+    agent.on('error', () => {});
   } catch (_) {
     agent = undefined;
   }
-  if (agent) _agents.set(key, agent);
+  if (agent) _proxyAgents.set(key, agent);
   return agent;
 }
 
-/** 给 http/https request options 补充指定路由的 agent（direct 不挂代理）。 */
+/** 直连也走共享 keep-alive agent，避免每个分片/图片都重新建 TCP/TLS 连接。 */
+function getDirectAgentForUrl(targetUrl) {
+  let u;
+  try {
+    u = targetUrl instanceof URL ? targetUrl : new URL(String(targetUrl || ''));
+  } catch (_) {
+    return undefined;
+  }
+  return u.protocol === 'http:' ? _directHttpAgent : _directHttpsAgent;
+}
+
+/** 给 http/https request options 补充指定路由的 agent（direct 走直连 keep-alive，proxy 走代理 keep-alive）。 */
 function requestOptionsForRoute(targetUrl, route) {
   const r = route === 'direct' || route === 'proxy' ? route : preferredRoute(targetUrl);
-  if (r === 'direct') return {};
+  if (r === 'direct') {
+    const agent = getDirectAgentForUrl(targetUrl);
+    return agent ? { agent } : {};
+  }
   const agent = getProxyAgentForUrl(targetUrl);
   return agent ? { agent } : {};
 }
@@ -213,6 +271,7 @@ module.exports = {
   setCustomProxy,
   getCustomProxy,
   initCustomProxy,
+  syncCustomProxy,
   proxyStatus,
   getSystemProxyUrl,
   getProxyAgentForUrl,

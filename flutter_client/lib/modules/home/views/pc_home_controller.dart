@@ -34,6 +34,7 @@ import '../../message/views/message_center_view.dart';
 import '../../process/views/process_list_view.dart';
 import '../../docker/view/docker_manager_view.dart';
 import '../../transmission/transmission_view.dart';
+import '../../libtorrent/libtorrent_view.dart';
 import '../../notes/view/notes_view.dart';
 import '../../notes/view/parts/notes_layout.dart';
 import '../../video_player/controllers/video_player_controller.dart';
@@ -324,6 +325,8 @@ class PcHomeController extends GetxController {
         return (_) => const DockerManagerView();
       case 'transmission':
         return (_) => const TransmissionView();
+      case 'libtorrent':
+        return (_) => const LibtorrentView();
       case 'note':
         return (_) => const NotesView();
       default:

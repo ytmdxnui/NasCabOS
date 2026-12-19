@@ -8,6 +8,7 @@
  */
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const imageMime = require('./imageMime');
 const MAX_HTML = 6 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 25000;
 const DEFAULT_SETTLE_MS = 700;
@@ -223,9 +224,18 @@ function createRenderCore(electron, options = {}) {
       const ct = String(res.headers.get('content-type') || '').toLowerCase();
       const ab = await res.arrayBuffer();
       const buf = Buffer.from(ab);
-      const isImage = ct.startsWith('image/') || ct.startsWith('application/octet-stream');
+      // 图床常把图片标成 binary/octet-stream 等别名，旧白名单会把真图判成非图片，
+      // 进而触发下面的「渲染图片地址」兜底——浏览器会把图片当文件下载并弹「另存为」。
+      // 这里统一用魔数 + 放宽后的类型白名单判断，并把 Content-Type 纠正为真实类型。
+      const sniffed = imageMime.sniffImageMime(buf);
+      const isImage = imageMime.isImageContentType(ct) || !!sniffed;
       if (res.status >= 200 && res.status < 300 && isImage && buf.length > 0 && buf.length <= MAX_RESOURCE) {
-        return { ok: true, status: res.status, contentType: ct, bodyBase64: buf.toString('base64') };
+        return {
+          ok: true,
+          status: res.status,
+          contentType: sniffed || imageMime.normalizeImageContentType(buf, ct),
+          bodyBase64: buf.toString('base64'),
+        };
       }
       return { ok: false, status: res.status, contentType: ct };
     };
@@ -235,10 +245,24 @@ function createRenderCore(electron, options = {}) {
       first = await tryFetch();
       if (first.ok) return first;
     } catch (_) {}
-    // 未通过校验/被拦截：渲染该地址让隐藏窗口完成工作量验证（或设置页面 Cookie），再重试 net.fetch
+    // 未通过校验/被拦截：只在隐藏窗口里渲染来源页（HTML），绝不在浏览器里直接打开图片地址。
+    // Chromium 打开 binary/octet-stream 图片会走下载器，弹出「另存为」并把图片下到客户端，
+    // 这正是用户看到的「图片没走服务器缓存、一直弹下载」。图片本身始终由 net.fetch 服务端拉取。
+    let challengePage = '';
+    try {
+      const ref = String((opts && opts.referer) || '').trim();
+      if (/^https?:\/\//i.test(ref) && new URL(ref).origin === new URL(target).origin) {
+        challengePage = ref;
+      } else {
+        challengePage = new URL(target).origin + '/';
+      }
+    } catch (_) {}
+    if (!challengePage || challengePage === target) {
+      try { challengePage = new URL(target).origin + '/'; } catch (_) { challengePage = ''; }
+    }
     for (let i = 0; i < 3; i++) {
       try {
-        await render(target, { timeoutMs: 18000, settleMs: 600 });
+        await render(challengePage, { timeoutMs: 18000, settleMs: 600 });
       } catch (_) {}
       await sleep(400);
       try {

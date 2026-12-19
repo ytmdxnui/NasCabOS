@@ -1,0 +1,11 @@
+{
+  "name": "nascab-libtorrent-sidecar",
+  "version-string": "1.0.0",
+  "description": "libtorrent-rasterbar 2.x based download + streaming sidecar for NasCabOS",
+  "dependencies": [
+    "libtorrent",
+    "boost-beast",
+    "boost-system",
+    "boost-filesystem"
+  ]
+}

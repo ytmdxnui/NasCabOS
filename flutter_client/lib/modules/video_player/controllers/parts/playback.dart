@@ -335,15 +335,23 @@ extension PlayerPlayback on PlayerController {
     }
 
     if (!keepPosition && !isUrl) {
-      await _fetchStreamInfo(fileInfo);
-      if (isClosed || _isClosingPlayer || initGeneration != _initGeneration) {
-        return;
+      if (kIsWeb) {
+        // 网页端不再等待服务端 ffprobe/字幕扫描完成再起播：
+        // 先用列表自带信息起播，轨道/时长/标记等在后台异步补齐，
+        // 避免打开视频时长时间卡在“解析中”。
+        _prefillFileMetaFromItem(fileInfo);
+        unawaited(_fetchStreamInfo(fileInfo));
+      } else {
+        await _fetchStreamInfo(fileInfo);
+        if (isClosed || _isClosingPlayer || initGeneration != _initGeneration) {
+          return;
+        }
+        if (playlist.isEmpty || currentIndex.value >= playlist.length) return;
+        fileInfo = playlist[currentIndex.value];
+        path = fileInfo['path']?.toString() ?? '';
+        isUrl = _isHttpUrl(path);
+        isUrlSource.value = isUrl;
       }
-      if (playlist.isEmpty || currentIndex.value >= playlist.length) return;
-      fileInfo = playlist[currentIndex.value];
-      path = fileInfo['path']?.toString() ?? '';
-      isUrl = _isHttpUrl(path);
-      isUrlSource.value = isUrl;
       const p2pRelayLargeFileBytes = 3 * 1024 * 1024 * 1024;
       if (currentQuality.value == 'original' &&
           ApiController.instance.isP2pRelayMode &&

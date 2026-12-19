@@ -19,7 +19,7 @@ class VideoRangeCacheOptions {
     this.enabled = true,
     this.maxBytes = defaultMaxBytes,
     this.blockSize = 256 * 1024,
-    this.maxConcurrentUpstream = 4,
+    this.maxConcurrentUpstream = 8,
   });
 
   VideoRangeCacheOptions copyWith({
@@ -383,7 +383,7 @@ class VideoRangeMemoryCache {
   static const int _maxTailUpstreamChunkBytes = 1024 * 1024;
 
   /// 正常播放读取：单次上游块更大，减少 Range 往返造成的卡顿。
-  static const int _maxPlaybackUpstreamChunkBytes = 4 * 1024 * 1024;
+  static const int _maxPlaybackUpstreamChunkBytes = 8 * 1024 * 1024;
 
   static const int _maxPrefixServeBytes = 4 * 1024 * 1024;
 
@@ -1122,8 +1122,9 @@ class VideoRangeCacheManager {
 
   static final VideoRangeCacheManager instance = VideoRangeCacheManager._();
 
-  /// 随机刷缓存窗口：最多 10 个视频，超出后循环覆盖最旧的一个。
-  static const int maxSessions = 10;
+  /// 随机刷缓存窗口：最多 16 个视频，超出后循环覆盖最旧的一个。
+  /// （预取窗口为当前 + 后续 8 条，10 会不够用，这里留出余量）
+  static const int maxSessions = 16;
 
   VideoRangeCacheOptions options = const VideoRangeCacheOptions();
 

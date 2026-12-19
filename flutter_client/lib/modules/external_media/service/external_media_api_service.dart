@@ -168,8 +168,10 @@ class ExternalMediaApiService extends BaseApiService {
 
   /// 外链播放地址统一走本服务流代理：
   /// - URL 内嵌 user:pass@ 凭据时浏览器会直接拒绝，代理端改成 Authorization 头；
-  /// - m3u8 重写分片地址，补 CORS / Referer，并把外站分片转成同源请求。
-  String streamProxyUrl(String url, {String referer = ''}) {
+  /// - m3u8 重写分片地址，补 CORS / Referer，并把外站分片转成同源请求；
+  /// - [cache] 为 true 时服务端按视频磁盘缓存并循环复用（缓存分区由 [zone] 决定：
+  ///   short=短视频分区、video=普通外链视频分区，便于分区清理）。
+  String streamProxyUrl(String url, {String referer = '', bool cache = false, String zone = ''}) {
     final raw = url.trim();
     if (raw.isEmpty) return raw;
     final lower = raw.toLowerCase();
@@ -180,8 +182,27 @@ class ExternalMediaApiService extends BaseApiService {
     if (lower.startsWith('${base.toLowerCase()}/api/video/external_media/stream_proxy')) {
       return raw;
     }
-    final ref = referer.isNotEmpty ? '&ref=${Uri.encodeQueryComponent(referer)}' : '';
-    return '$base/api/video/external_media/stream_proxy?url=${Uri.encodeQueryComponent(raw)}$ref';
+    final params = <String>['url=${Uri.encodeQueryComponent(raw)}'];
+    if (referer.isNotEmpty) params.add('ref=${Uri.encodeQueryComponent(referer)}');
+    if (cache) {
+      params.add('cache=1');
+      if (zone.isNotEmpty) params.add('zone=${Uri.encodeQueryComponent(zone)}');
+    }
+    return '$base/api/video/external_media/stream_proxy?${params.join('&')}';
+  }
+
+  /// 短视频按位置窗口预取：只让服务端缓存 short 分区的短视频（单次最多 10 条），
+  /// 普通视频区/图片不走这里。fire-and-forget，失败静默。
+  Future<void> preloadShort(List<Map<String, String>> items) async {
+    if (items.isEmpty) return;
+    await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/preload_short',
+      body: {'items': items},
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+      timeout: const Duration(seconds: 8),
+      maxRetries: 0,
+    );
   }
 
   /// 统一解析一条外链：视频/短视频页返回可播放直链（kind=video），图集页返回图片列表（kind=images）。
@@ -199,13 +220,25 @@ class ExternalMediaApiService extends BaseApiService {
   }
 
   /// 获取某条外链解析出的图片列表（网页图集）。refresh=true 强制服务端重新抓取解析。
-  Future<ExternalPageImages?> fetchImages(int id, {bool refresh = false}) async {
+  /// stream=true 为渐进模式：立即返回当前已解析出的图片与 parsing/complete 状态，供轮询边解析边展示；
+  /// poll=true 表示这是后续轮询（失败后不会自动重新触发解析）。
+  Future<ExternalPageImages?> fetchImages(
+    int id, {
+    bool refresh = false,
+    bool stream = false,
+    bool poll = false,
+  }) async {
+    final body = <String, dynamic>{'id': id, 'refresh': refresh};
+    if (stream) {
+      body['stream'] = true;
+      if (poll) body['poll'] = true;
+    }
     final res = await apiPost<Map<String, dynamic>>(
       '/api/video/external_media/images',
-      body: {'id': id, 'refresh': refresh},
+      body: body,
       showLoading: false,
       showNetworkIssueOnFailure: false,
-      timeout: _resolveTimeout,
+      timeout: stream ? const Duration(seconds: 30) : _resolveTimeout,
       maxRetries: 0,
     );
     if (!res.success || res.data == null) return null;
@@ -450,6 +483,163 @@ class ExternalMediaApiService extends BaseApiService {
     return res.success;
   }
 
+  // ---------- 统一缓存根（缩略图/图片/视频/短视频/磁力） ----------
+
+  /// 读取统一缓存根：返回 {root, defaultRoot, zones:{zone:{dir,bytes,files}}}
+  Future<Map<String, dynamic>> cacheRootInfo() async {
+    final res = await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/cache/root/get',
+      body: const {},
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+    );
+    if (!res.success || res.data == null) return <String, dynamic>{};
+    return res.data!;
+  }
+
+  Future<String> setCacheRoot(String root) async {
+    final res = await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/cache/root/set',
+      body: {'root': root},
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+    );
+    if (!res.success || res.data == null) return '';
+    return (res.data!['root'] ?? '').toString();
+  }
+
+  /// 清理缓存：zone 为空=全部；否则只清 image/video/short/magnet 之一。
+  /// 返回服务端统计 {cleared, deleted, failed, remaining}；失败返回空 Map。
+  Future<Map<String, dynamic>> clearCache({String zone = ''}) async {
+    final res = await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/cache/clear',
+      body: {'zone': zone},
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+      timeout: const Duration(seconds: 180),
+      maxRetries: 0,
+    );
+    if (!res.success || res.data == null) return <String, dynamic>{};
+    return res.data!;
+  }
+
+  // ---------- 磁力站解析 / 搜索 / 详情 ----------
+
+  /// 读取保存的磁力站地址
+  Future<String> magnetSource() async {
+    final res = await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/magnet/source/get',
+      body: const {},
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+    );
+    if (!res.success || res.data == null) return '';
+    return (res.data!['source'] ?? '').toString();
+  }
+
+  Future<bool> setMagnetSource(String source) async {
+    final res = await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/magnet/source/set',
+      body: {'source': source},
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+    );
+    return res.success;
+  }
+
+  /// 按已保存的磁力站地址补齐磁力源行（幂等、不触发整站解析）。
+  /// 返回补齐后的磁力站地址（空串表示库里没有任何磁力站线索，无法补齐）。
+  Future<String> ensureMagnetSource() async {
+    final res = await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/magnet/source/ensure',
+      body: const {},
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+    );
+    if (!res.success || res.data == null) return '';
+    if (res.data!['source'] == null) return '';
+    return (res.data!['url'] ?? '').toString();
+  }
+
+  /// 搜索磁力：返回统一条目列表 style 与原列表一致。
+  /// [sources] 支持多源（每行/逗号一个地址），多源在服务端并发聚合去重。
+  Future<MagnetSearchResult> magnetSearch({
+    required String keyword,
+    String source = '',
+    List<String> sources = const [],
+  }) async {
+    final body = <String, dynamic>{'keyword': keyword};
+    if (sources.isNotEmpty) {
+      body['sources'] = sources;
+    } else if (source.isNotEmpty) {
+      body['source'] = source;
+    }
+    final res = await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/magnet/search',
+      body: body,
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+      timeout: const Duration(seconds: 60),
+    );
+    if (!res.success || res.data == null) {
+      return MagnetSearchResult(kind: 'none', entries: const []);
+    }
+    return MagnetSearchResult.fromJson(res.data!);
+  }
+
+  /// 解析磁力站列表页（不带关键词，直接拉某地址）
+  Future<MagnetSearchResult> magnetList({String url = ''}) async {
+    final res = await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/magnet/list',
+      body: {'url': url},
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+      timeout: const Duration(seconds: 60),
+    );
+    if (!res.success || res.data == null) {
+      return MagnetSearchResult(kind: 'none', entries: const []);
+    }
+    return MagnetSearchResult.fromJson(res.data!);
+  }
+
+  /// 打开磁力详情页：图集图片 + 磁力链接
+  Future<MagnetDetail> magnetDetail({
+    required String url,
+    String magnet = '',
+    String infohash = '',
+  }) async {
+    final res = await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/magnet/detail',
+      body: {'url': url, 'magnet': magnet, 'infohash': infohash},
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+      timeout: const Duration(seconds: 60),
+    );
+    if (!res.success || res.data == null) {
+      return const MagnetDetail(images: [], magnets: []);
+    }
+    return MagnetDetail.fromJson(res.data!);
+  }
+
+  /// 磁力直链解析：返回该条目的 .torrent 直链（aria2 直连下载元数据后注入 libtorrent）。
+  /// 服务端优先用库中已保存的直链，没有则现场解析详情页并回写。
+  Future<String> magnetDirect({
+    int id = 0,
+    String url = '',
+    String magnet = '',
+    String infohash = '',
+  }) async {
+    final res = await apiPost<Map<String, dynamic>>(
+      '/api/video/external_media/magnet/direct',
+      body: {'id': id, 'url': url, 'magnet': magnet, 'infohash': infohash},
+      showLoading: false,
+      showNetworkIssueOnFailure: false,
+      timeout: const Duration(seconds: 60),
+    );
+    if (!res.success || res.data == null) return '';
+    return (res.data!['torrentUrl'] ?? res.data!['torrent_url'] ?? '').toString();
+  }
+
   /// 外链代理：读取保存值与服务端检测状态（custom/env/system/effective）
   Future<Map<String, dynamic>> proxyStatus() async {
     final res = await apiPost<Map<String, dynamic>>(
@@ -688,6 +878,11 @@ class ExternalPageImages {
   final String mediaType;
   final List<String> images;
 
+  /// 渐进解析状态：是否仍在解析、是否已完成、错误信息（非渐进模式默认已完成）
+  final bool parsing;
+  final bool complete;
+  final String error;
+
   const ExternalPageImages({
     required this.id,
     required this.url,
@@ -695,6 +890,9 @@ class ExternalPageImages {
     required this.coverUrl,
     required this.mediaType,
     required this.images,
+    this.parsing = false,
+    this.complete = true,
+    this.error = '',
   });
 
   factory ExternalPageImages.fromJson(Map<String, dynamic> json) {
@@ -706,6 +904,7 @@ class ExternalPageImages {
         if (s.isNotEmpty) imgs.add(s);
       }
     }
+    final parsing = json['parsing'] == true;
     return ExternalPageImages(
       id: (json['id'] is num) ? (json['id'] as num).toInt() : 0,
       url: (json['url'] ?? '').toString(),
@@ -713,6 +912,9 @@ class ExternalPageImages {
       coverUrl: (json['cover_url'] ?? '').toString(),
       mediaType: (json['media_type'] ?? '').toString(),
       images: imgs,
+      parsing: parsing,
+      complete: json['complete'] == true || !parsing,
+      error: (json['error'] ?? '').toString(),
     );
   }
 }
@@ -728,6 +930,7 @@ class DownloadTask {
   final bool ok;
   final String path;
   final int count;
+  final int bytes; // 视频/文件已下载字节数（用于展示进度）
 
   const DownloadTask({
     required this.id,
@@ -739,6 +942,7 @@ class DownloadTask {
     this.ok = false,
     this.path = '',
     this.count = 0,
+    this.bytes = 0,
   });
 
   bool get isDone => status == 'done';
@@ -754,6 +958,115 @@ class DownloadTask {
       ok: json['ok'] == true,
       path: (json['path'] ?? '').toString(),
       count: (json['count'] is num) ? (json['count'] as num).toInt() : 0,
+      bytes: (json['bytes'] is num) ? (json['bytes'] as num).toInt() : 0,
+    );
+  }
+}
+
+/// 磁力条目：一行结果。可能已经带 magnet（列表直接解析到），也可能是详情页链接
+/// （detailUrl 非空、magnet 为空，点开详情再取 magnet 与图片）。
+class MagnetEntry {
+  final String title;
+  final String magnet;
+  final String infohash;
+  final String size;
+  final String detailUrl;
+  final String cover;
+
+  /// 详情页解析出的 .torrent 直链，aria2 直连下载元数据，跳过 DHT 慢解析
+  final String torrentUrl;
+
+  const MagnetEntry({
+    this.title = '',
+    this.magnet = '',
+    this.infohash = '',
+    this.size = '',
+    this.detailUrl = '',
+    this.cover = '',
+    this.torrentUrl = '',
+  });
+
+  bool get hasMagnet => magnet.isNotEmpty;
+
+  factory MagnetEntry.fromJson(Map<String, dynamic> json) {
+    return MagnetEntry(
+      title: (json['title'] ?? '').toString(),
+      magnet: (json['magnet'] ?? '').toString(),
+      infohash: (json['infohash'] ?? '').toString(),
+      size: (json['size'] ?? '').toString(),
+      detailUrl: (json['detailUrl'] ?? json['detail_url'] ?? '').toString(),
+      cover: (json['cover'] ?? '').toString(),
+      torrentUrl: (json['torrentUrl'] ?? json['torrent_url'] ?? '').toString(),
+    );
+  }
+}
+
+/// 磁力搜索结果：kind = magnet（行内直接有磁力）| detail（点开详情再取）。
+class MagnetSearchResult {
+  final String kind;
+  final List<MagnetEntry> entries;
+  final String searchedUrl;
+  final String error;
+
+  const MagnetSearchResult({
+    this.kind = 'none',
+    this.entries = const [],
+    this.searchedUrl = '',
+    this.error = '',
+  });
+
+  factory MagnetSearchResult.fromJson(Map<String, dynamic> json) {
+    final raw = json['entries'];
+    final list = <MagnetEntry>[];
+    if (raw is List) {
+      for (final e in raw) {
+        if (e is Map) list.add(MagnetEntry.fromJson(Map<String, dynamic>.from(e)));
+      }
+    }
+    return MagnetSearchResult(
+      kind: (json['kind'] ?? 'none').toString(),
+      entries: list,
+      searchedUrl: (json['searchedUrl'] ?? json['searched_url'] ?? '').toString(),
+      error: (json['error'] ?? '').toString(),
+    );
+  }
+}
+
+/// 磁力详情：图集图片 + 页面内的磁力链接。
+class MagnetDetail {
+  final String title;
+  final String cover;
+  final List<String> images;
+  final List<MagnetEntry> magnets;
+
+  const MagnetDetail({
+    this.title = '',
+    this.cover = '',
+    this.images = const [],
+    this.magnets = const [],
+  });
+
+  factory MagnetDetail.fromJson(Map<String, dynamic> json) {
+    final imgs = <String>[];
+    final rawImgs = json['images'];
+    if (rawImgs is List) {
+      for (final u in rawImgs) {
+        final s = u?.toString() ?? '';
+        if (s.isNotEmpty) imgs.add(s);
+      }
+    }
+    final mags = <MagnetEntry>[];
+    final rawMags = json['magnets'];
+    if (rawMags is List) {
+      for (final e in rawMags) {
+        if (e is Map) mags.add(MagnetEntry.fromJson(Map<String, dynamic>.from(e)));
+      }
+    }
+    return MagnetDetail(
+      title: (json['title'] ?? '').toString(),
+      cover: (json['cover'] ?? '').toString(),
+      images: imgs,
+      magnets: mags,
     );
   }
 }

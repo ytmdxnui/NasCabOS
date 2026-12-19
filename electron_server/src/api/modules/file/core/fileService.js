@@ -423,36 +423,50 @@ class FileService {
       }
     } catch (e) {}
 
-    const ext = path.extname(resolvedPath).toLowerCase();
-    let type = null;
+    // 同一缩略图并发请求只生成一次（网格/列表同时出现同一封面时避免重复跑 sharp/ffmpeg）
+    if (!this._tinyInflight) this._tinyInflight = new Map();
+    const inflightTiny = this._tinyInflight.get(targetTinyPath);
+    if (inflightTiny) return inflightTiny;
 
-    const imgTypeList = config.imgTypeList;
-    const rawImgTypeList = config.rawImgTypeList;
-    const videoTypeList = config.videoTypeList;
+    const tinyJob = (async () => {
+      const ext = path.extname(resolvedPath).toLowerCase();
+      let type = null;
 
-    if (imgTypeList.includes(ext) || rawImgTypeList.includes(ext)) {
-      type = 'image';
-    } else if (videoTypeList.includes(ext)) {
-      type = 'video';
+      const imgTypeList = config.imgTypeList;
+      const rawImgTypeList = config.rawImgTypeList;
+      const videoTypeList = config.videoTypeList;
+
+      if (imgTypeList.includes(ext) || rawImgTypeList.includes(ext)) {
+        type = 'image';
+      } else if (videoTypeList.includes(ext)) {
+        type = 'video';
+      }
+
+      if (!type) {
+        throw new Error(`file.UNSUPPORTED_TYPE:${ext}`);
+      }
+
+      const deferLargeVideo = typeof opts?.deferLargeVideo === 'boolean' ? opts.deferLargeVideo : true;
+      if (deferLargeVideo && type === 'video' && Number(stat.size || 0) > 100 * 1024 * 1024) {
+        this._deferTinyToWorker(resolvedPath);
+      }
+
+      const deferSlowIo = typeof opts?.deferSlowIo === 'boolean' ? opts.deferSlowIo : true;
+      if (deferSlowIo && (await isSlowIoPathForTiny(resolvedPath))) {
+        this._deferTinyToWorker(resolvedPath);
+      }
+
+      await sharpUtils.genTinyFile(resolvedPath, cachePath, hash, type, size);
+
+      return targetTinyPath;
+    })();
+
+    this._tinyInflight.set(targetTinyPath, tinyJob);
+    try {
+      return await tinyJob;
+    } finally {
+      this._tinyInflight.delete(targetTinyPath);
     }
-
-    if (!type) {
-      throw new Error(`file.UNSUPPORTED_TYPE:${ext}`);
-    }
-
-    const deferLargeVideo = typeof opts?.deferLargeVideo === 'boolean' ? opts.deferLargeVideo : true;
-    if (deferLargeVideo && type === 'video' && Number(stat.size || 0) > 100 * 1024 * 1024) {
-      this._deferTinyToWorker(resolvedPath);
-    }
-
-    const deferSlowIo = typeof opts?.deferSlowIo === 'boolean' ? opts.deferSlowIo : true;
-    if (deferSlowIo && (await isSlowIoPathForTiny(resolvedPath))) {
-      this._deferTinyToWorker(resolvedPath);
-    }
-
-    await sharpUtils.genTinyFile(resolvedPath, cachePath, hash, type, size);
-
-    return targetTinyPath;
   }
 
   async addFileLog(uid, type, sourcePath, targetPath, state, message = '') {

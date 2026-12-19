@@ -445,7 +445,122 @@ class SharpUtils {
   /**
    * 处理并返回图片流给响应
    */
+  /**
+   * 生成（或命中）图片预览缓存文件。
+   * 缓存键包含 路径 + 文件大小 + mtime + 目标尺寸 + 质量，
+   * 源文件变化或预览参数变化会自动重新生成，避免每次打开图片都重新解码/转码。
+   */
+  async ensurePreviewCacheFile(fullPath, size, quality) {
+    const stat = await fs.promises.stat(fullPath);
+    const cacheDir =
+      typeof config.getPreviewCachePath === 'function'
+        ? config.getPreviewCachePath()
+        : path.join(config.getTinyCachePath(), 'preview');
+    if (!fs.existsSync(cacheDir)) {
+      await fs.promises.mkdir(cacheDir, { recursive: true });
+    }
+    const sizeKey = size ? String(parseInt(size)) : 'origin';
+    const q = quality ? parseInt(quality) : 70;
+    const cacheKey = crypto
+      .createHash('sha256')
+      .update(`v1|${path.resolve(fullPath)}|${stat.size}|${stat.mtimeMs}|${sizeKey}|q${q}`)
+      .digest('hex');
+    const cachedPath = path.join(cacheDir, `${cacheKey}.jpg`);
+
+    const hasValidCache = async (p) => {
+      try {
+        const st = await fs.promises.stat(p);
+        return st.isFile() && st.size > 0;
+      } catch (e) {
+        return false;
+      }
+    };
+
+    if (await hasValidCache(cachedPath)) return cachedPath;
+
+    // 同一张图的相同预览并发请求只生成一次，其余请求复用结果
+    if (!this._previewInflight) this._previewInflight = new Map();
+    const inflightKey = cachedPath;
+    const existingJob = this._previewInflight.get(inflightKey);
+    if (existingJob) return existingJob;
+
+    const job = (async () => {
+      const processed = await this.transSpcielFormat(fullPath);
+      let pipeline;
+      if (processed && processed.input && processed.options) {
+        pipeline = sharp(processed.input, processed.options);
+      } else {
+        pipeline = sharp(processed, { failOnError: false });
+      }
+
+      // Rotate based on EXIF
+      pipeline = pipeline.rotate();
+
+      // Resize if needed
+      if (size) {
+        const s = parseInt(size);
+        if (s > 0) {
+          pipeline = pipeline.resize(s, s, { fit: 'inside', withoutEnlargement: true });
+        }
+      }
+
+      pipeline = pipeline.jpeg({ quality: q });
+
+      const tempPath = `${cachedPath}.${process.pid}.${Date.now()}.${crypto
+        .randomBytes(4)
+        .toString('hex')}.tmp`;
+      try {
+        await pipeline.toFile(tempPath);
+        if (await hasValidCache(cachedPath)) {
+          await fs.promises.unlink(tempPath).catch(() => {});
+          return cachedPath;
+        }
+        try {
+          await fs.promises.rename(tempPath, cachedPath);
+        } catch (err) {
+          if (err && err.code === 'EXDEV') {
+            await fs.promises.copyFile(tempPath, cachedPath);
+            await fs.promises.unlink(tempPath).catch(() => {});
+          } else if (await hasValidCache(cachedPath)) {
+            // 并发请求已先写入，直接复用
+            await fs.promises.unlink(tempPath).catch(() => {});
+          } else {
+            throw err;
+          }
+        }
+        return cachedPath;
+      } catch (err) {
+        await fs.promises.unlink(tempPath).catch(() => {});
+        throw err;
+      }
+    })();
+
+    this._previewInflight.set(inflightKey, job);
+    try {
+      return await job;
+    } finally {
+      this._previewInflight.delete(inflightKey);
+    }
+  }
+
   async processToResponse(res, fullPath, size, quality) {
+    const q = quality ? parseInt(quality) : 70;
+    // 优先走磁盘缓存：命中后直接 sendFile（带 Content-Length / ETag，可 Range），
+    // 重复打开同一张图片几乎零等待，避免每次都重新解码转码原图。
+    try {
+      const cachedPath = await this.ensurePreviewCacheFile(fullPath, size, q);
+      if (res.writableEnded || res.destroyed) return;
+      res.sendFile(cachedPath, (err) => {
+        if (err && !res.headersSent) {
+          res.status(500).end();
+        }
+      });
+      return;
+    } catch (cacheErr) {
+      console.error('Preview cache error, fallback to streaming:', cacheErr);
+    }
+
+    // 兼容兜底：缓存生成失败时仍按原逻辑实时转码输出
     try {
       const processed = await this.transSpcielFormat(fullPath);
       let pipeline;
@@ -468,7 +583,6 @@ class SharpUtils {
 
       // Output format (default to jpeg like old code, or webp if preferred?)
       // Old code used jpeg with quality
-      const q = quality ? parseInt(quality) : 70;
       pipeline = pipeline.jpeg({ quality: q });
 
       // Pipe to response

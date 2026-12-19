@@ -67,10 +67,11 @@ const defaultApps = [
   'monitor',
   'task_center',
   'transmission',
+  'libtorrent',
   'setting',
   'process'
 ];
-const normalUserNoShowApps = ['transmission','terminal', 'user', 'mounts', 'docker', 'nascab_service', 'monitor', 'process'];
+const normalUserNoShowApps = ['transmission','libtorrent','terminal', 'user', 'mounts', 'docker', 'nascab_service', 'monitor', 'process'];
 const imgTypeList = ['.jpeg', '.jpg', '.png', '.heic', '.heif', '.hif', '.gif', '.webp', '.tiff', '.svg', '.bmp'];
 const rawImgTypeList = ['.dng', '.cr2', '.nef', '.orf', '.raf', '.raw', '.x3f', '.rw2', '.nrw', '.arw'];
 const videoTypeList = ['.mov', '.mp4', '.avi', '.rm', '.mkv', '.f4v', '.vob', '.mpg', '.rmvb', '.asf', '.mts', '.ts', '.wmv', '.m4v', '.m2ts', '.ogg', '.3gp', '.flv'];
@@ -230,6 +231,12 @@ function getMusicCoverCachePath() {
   return path.join(getCachePath(), musicInnerCoverFolder);
 }
 /**
+ * 获取图片预览缓存目录（rawFile 按尺寸/质量转码后的 JPEG 缓存）
+ */
+function getPreviewCachePath() {
+  return path.join(getCachePath(), 'previewCache');
+}
+/**
  * 获取缩略图生成临时文件的目录
  */
 function getTinyCacheTempPath() {
@@ -357,6 +364,7 @@ const config = {
   shouldUseRemoteAssets: shouldUseRemoteAssets,
   getRemoteAssetsManifestUrl: getRemoteAssetsManifestUrl,
   getTinyCachePath: getTinyCachePath, //缩略图缓存目录
+  getPreviewCachePath: getPreviewCachePath, //图片预览缓存目录
   appRootPath: getRootPath(),
   // 应用配置
   app: {
@@ -401,6 +409,11 @@ const config = {
     defaultPeerPort: 37291,
     defaultPeerLimitGlobal: 200,
     defaultPeerLimitPerTorrent: 50,
+  },
+
+  libtorrent: {
+    defaultHttpPort: 52030,
+    defaultPeerPort: 51413,
   },
 
   // File Types

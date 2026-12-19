@@ -18,6 +18,9 @@ import 'p2p_image_cache.dart' if (dart.library.io) 'p2p_image_cache_io.dart';
 
 class CustomExtendedImage extends StatefulWidget {
   final String imageUrl;
+
+  /// 可选的低清占位图 URL：大图加载完成前先显示它，避免长时间转圈。
+  final String? placeholderUrl;
   final BoxFit fit;
   final Alignment alignment;
   final Widget Function(BuildContext, Object, StackTrace?)? errorBuilder;
@@ -35,6 +38,7 @@ class CustomExtendedImage extends StatefulWidget {
   const CustomExtendedImage({
     super.key,
     required this.imageUrl,
+    this.placeholderUrl,
     this.fit = BoxFit.cover,
     this.errorBuilder,
     this.loadingBuilder,
@@ -331,8 +335,9 @@ bool _isTinyUrl(String url) {
 
 /// 缩略图 404 重试配置：服务端可能返回 404 但后台正在异步生成缩略图，
 /// 需要指数退避重试等待生成完成。
-const int _kTiny404MaxRetries = 5;
-const Duration _kTiny404InitialDelay = Duration(milliseconds: 500);
+const int _kTiny404MaxRetries = 30;
+const Duration _kTiny404InitialDelay = Duration(milliseconds: 350);
+const Duration _kTiny404MaxDelay = Duration(milliseconds: 1500);
 
 /// Web 端 tiny 图片的内存缓存，仅用于直连 tiny（/api/file/tiny?aes=xxx）。
 /// 最大占用约 200MB，先进先出。
@@ -787,7 +792,9 @@ class _CustomExtendedImageState extends State<CustomExtendedImage> {
   bool _scheduleTiny404Retry() {
     if (_tiny404RetryTimer != null) return true; // 已有定时器在等待
     if (_tiny404RetryCount >= _kTiny404MaxRetries) return false;
-    final delay = _kTiny404InitialDelay * (1 << _tiny404RetryCount);
+    final exp = _tiny404RetryCount < 2 ? _tiny404RetryCount : 2;
+    var delay = _kTiny404InitialDelay * (1 << exp);
+    if (delay > _kTiny404MaxDelay) delay = _kTiny404MaxDelay;
     _tiny404RetryTimer = Timer(delay, () {
       _tiny404RetryTimer = null;
       _tiny404RetryCount++;
@@ -921,6 +928,27 @@ class _CustomExtendedImageState extends State<CustomExtendedImage> {
       return (cacheWidth: maxSide, cacheHeight: null);
     }
 
+    Widget buildPendingPlaceholder() {
+      final ph = widget.placeholderUrl?.trim() ?? '';
+      if (ph.isNotEmpty) {
+        return CustomExtendedImage(
+          imageUrl: ph,
+          fit: widget.fit,
+          width: widget.width,
+          height: widget.height,
+          showLoading: false,
+          cache: true,
+          borderRadius: 0,
+        );
+      }
+      if (!widget.showLoading) return const SizedBox.shrink();
+      return SizedBox(
+        width: widget.width,
+        height: widget.height,
+        child: const Center(child: CircularProgressIndicator()),
+      );
+    }
+
     if (widget.imageUrl.trim().isEmpty) {
       return buildErrorPlaceholder();
     }
@@ -935,12 +963,7 @@ class _CustomExtendedImageState extends State<CustomExtendedImage> {
         future: fut,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
-            if (!widget.showLoading) return const SizedBox.shrink();
-            return SizedBox(
-              width: widget.width,
-              height: widget.height,
-              child: const Center(child: CircularProgressIndicator()),
-            );
+            return buildPendingPlaceholder();
           }
           if (snapshot.hasError) {
             if (_isTinyPendingError(url, snapshot.error)) {
@@ -1110,12 +1133,7 @@ class _CustomExtendedImageState extends State<CustomExtendedImage> {
         future: _directBytesFuture!,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
-            if (!widget.showLoading) return const SizedBox.shrink();
-            return SizedBox(
-              width: widget.width,
-              height: widget.height,
-              child: const Center(child: CircularProgressIndicator()),
-            );
+            return buildPendingPlaceholder();
           }
           if (snapshot.hasError) {
             if (_isTinyPendingError(url, snapshot.error)) {

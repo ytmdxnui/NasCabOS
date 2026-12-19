@@ -51,6 +51,15 @@ class tableExternalMedia {
         table.integer('image_count').defaultTo(0);
         // 网页解析出的可播放直链（视频/短视频页面：url=网页地址, play_url=真正播放地址）
         table.string('play_url', 4000).nullable();
+        // 网页图集解析进度：0 未解析 1 解析中 2 完成 3 失败（分页渐进解析结果写入 images_json）
+        table.integer('image_parse_status').defaultTo(0);
+        table.string('image_parse_error').nullable();
+        table.integer('image_parse_ts').defaultTo(0);
+        // 磁力：media_type='magnet' 时存真实 magnet 链接与 infohash（播放/下载走边下边播）
+        table.string('magnet_url', 4000).nullable();
+        table.string('infohash', 80).nullable();
+        // 磁力条目的详情页地址（点开可见站点图集），用于「详情」按钮拉取图片
+        table.string('detail_url', 4000).nullable();
         table.datetime('ctime');
         table.datetime('mtime');
       });
@@ -99,6 +108,30 @@ class tableExternalMedia {
     }
     if (!names.has('play_url')) {
       toAdd.push({ name: 'play_url', add: t => t.string('play_url', 4000) });
+    }
+    if (!names.has('image_parse_status')) {
+      toAdd.push({ name: 'image_parse_status', add: t => t.integer('image_parse_status').defaultTo(0) });
+    }
+    if (!names.has('image_parse_error')) {
+      toAdd.push({ name: 'image_parse_error', add: t => t.string('image_parse_error') });
+    }
+    if (!names.has('image_parse_ts')) {
+      toAdd.push({ name: 'image_parse_ts', add: t => t.integer('image_parse_ts').defaultTo(0) });
+    }
+    if (!names.has('magnet_url')) {
+      toAdd.push({ name: 'magnet_url', add: t => t.string('magnet_url', 4000) });
+    }
+    if (!names.has('infohash')) {
+      toAdd.push({ name: 'infohash', add: t => t.string('infohash', 80) });
+    }
+    if (!names.has('detail_url')) {
+      toAdd.push({ name: 'detail_url', add: t => t.string('detail_url', 4000) });
+    }
+    if (!names.has('file_size')) {
+      toAdd.push({ name: 'file_size', add: t => t.integer('file_size').defaultTo(0) });
+    }
+    if (!names.has('torrent_url')) {
+      toAdd.push({ name: 'torrent_url', add: t => t.string('torrent_url', 4000) });
     }
     if (toAdd.length > 0) {
       await knex.schema.alterTable(this.tableName, table => {

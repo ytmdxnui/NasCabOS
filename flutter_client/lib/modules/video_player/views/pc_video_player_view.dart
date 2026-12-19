@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -32,6 +33,10 @@ class PcVideoPlayerView extends StatefulWidget {
   final Future<List<Map<String, dynamic>>?> Function(bool landscape)?
   onFeedOrientationChanged;
 
+  /// 切条/追加列表后的回调（当前索引 + 播放列表）
+  final void Function(int index, List<Map<String, dynamic>> playlist)?
+  onFeedIndexChanged;
+
   const PcVideoPlayerView({
     super.key,
     this.playlist,
@@ -41,6 +46,7 @@ class PcVideoPlayerView extends StatefulWidget {
     this.activeFeedTabId,
     this.onFeedTabTap,
     this.onFeedOrientationChanged,
+    this.onFeedIndexChanged,
   });
 
   @override
@@ -59,6 +65,8 @@ class _PcVideoPlayerViewState extends State<PcVideoPlayerView> {
   Future<List<Map<String, dynamic>>?> Function(String tagId)? _onFeedTabTap;
   Future<List<Map<String, dynamic>>?> Function(bool landscape)?
   _onFeedOrientationChanged;
+  void Function(int index, List<Map<String, dynamic>> playlist)?
+  _onFeedIndexChanged;
   Future<List<Map<String, dynamic>>> Function()? _resolvedLoadMore;
 
   /// 方向切换刷新监听；dispose 时先取消，避免关闭播放器时误触发拉流
@@ -180,6 +188,15 @@ class _PcVideoPlayerViewState extends State<PcVideoPlayerView> {
           args!['onFeedOrientationChanged']
               as Future<List<Map<String, dynamic>>?> Function(bool);
     }
+    _onFeedIndexChanged = widget.onFeedIndexChanged;
+    if (_onFeedIndexChanged == null &&
+        args?['onFeedIndexChanged']
+            is void Function(int, List<Map<String, dynamic>>)) {
+      _onFeedIndexChanged =
+          args!['onFeedIndexChanged']
+              as void Function(int, List<Map<String, dynamic>>);
+    }
+    controller.onFeedIndexChanged = _onFeedIndexChanged;
 
     if (playlist != null && playlist.isNotEmpty) {
       controller.openPlaylist(
@@ -339,6 +356,10 @@ class _PcVideoPlayerViewState extends State<PcVideoPlayerView> {
                         );
                         // 横屏（默认）=铺满；竖屏=收进 9:16 居中竖框，方向真的变了
                         if (controller.isLandscape.value) return surface;
+                        // Web：平台视图元素被 Web 端 CSS 强制铺满整屏，再叠加引擎的
+                        // 平移矩阵，套 AspectRatio 只会把画面整体推到右侧（全屏时最明显）。
+                        // 这里直接铺满，由 <video> 的 object-fit: contain 自动居中。
+                        if (kIsWeb) return surface;
                         return ColoredBox(
                           color: Colors.black,
                           child: Center(

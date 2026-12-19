@@ -48,6 +48,7 @@ extension PlayerControls on PlayerController {
     if (currentIndex.value > 0) {
       _beginVideoSwitch();
       currentIndex.value--;
+      _notifyFeedIndexChanged();
       _initializePlayer();
     }
   }
@@ -57,6 +58,7 @@ extension PlayerControls on PlayerController {
     if (currentIndex.value < playlist.length - 1) {
       _beginVideoSwitch();
       currentIndex.value++;
+      _notifyFeedIndexChanged();
       _initializePlayer();
     }
   }
@@ -66,6 +68,7 @@ extension PlayerControls on PlayerController {
     if (currentIndex.value == index) return;
     _beginVideoSwitch();
     currentIndex.value = index;
+    _notifyFeedIndexChanged();
     _initializePlayer(keepPosition: false);
   }
 

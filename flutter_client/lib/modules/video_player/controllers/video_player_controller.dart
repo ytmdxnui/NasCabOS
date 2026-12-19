@@ -141,6 +141,10 @@ class PlayerController extends GetxController with WindowListener {
   /// 列表播到末尾时继续拉取更多视频；返回追加的条目。为空表示普通播放列表。
   Future<List<Map<String, dynamic>>> Function()? onLoadMore;
 
+  /// 切条/追加列表后的回调（当前索引 + 当前播放列表），供外链短视频等按位置预取窗口使用
+  void Function(int index, List<Map<String, dynamic>> playlist)?
+  onFeedIndexChanged;
+
   /// 是否正在追加（避免连续上滑触发多次请求）
   bool isLoadingMore = false;
 
@@ -388,6 +392,15 @@ class PlayerController extends GetxController with WindowListener {
     isFullscreen.value = enabled;
   }
 
+  void _notifyFeedIndexChanged() {
+    final cb = onFeedIndexChanged;
+    if (cb == null || playlist.isEmpty) return;
+    final idx = currentIndex.value.clamp(0, playlist.length - 1);
+    try {
+      cb(idx, playlist);
+    } catch (_) {}
+  }
+
   Future<void> openPlaylist({
     required List<Map<String, dynamic>> items,
     int initialIndex = 0,
@@ -431,6 +444,7 @@ class PlayerController extends GetxController with WindowListener {
     _beginVideoSwitch();
     currentIndex.value = idx;
     syncCurrentMarkState();
+    _notifyFeedIndexChanged();
     _resetPlayReportState();
     _reloadRetryCount = 0;
     _isRecoveringFromError = false;

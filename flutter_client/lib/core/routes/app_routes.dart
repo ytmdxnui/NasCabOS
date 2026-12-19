@@ -127,9 +127,19 @@ class AppRoutes {
     /// 横竖切换：重新拉取匹配方向分辨率的视频并从第一条重播（仅随机刷传入）
     Future<List<Map<String, dynamic>>?> Function(bool landscape)?
     onFeedOrientationChanged,
+
+    /// 切条/追加列表后的回调（当前索引 + 播放列表），供外链短视频按位置预取窗口使用
+    void Function(int index, List<Map<String, dynamic>> playlist)?
+    onFeedIndexChanged,
   }) async {
     if (playlist.isEmpty) return;
     if (_videoPlayerOpening) return;
+    // 打开播放器前清掉仍挂着的 GetX 弹层（磁力详情/操作面板等）：
+    // 它们盖在播放器上会挡住返回与关闭按钮，表现为「播放器关不掉」。
+    try {
+      if (Get.isBottomSheetOpen == true) Get.back();
+      if (Get.isDialogOpen == true) Get.back();
+    } catch (_) {}
     _videoPlayerOpening = true;
     try {
       final routeArgs = <String, dynamic>{
@@ -142,6 +152,8 @@ class AppRoutes {
         if (onFeedTabTap != null) 'onFeedTabTap': onFeedTabTap,
         if (onFeedOrientationChanged != null)
           'onFeedOrientationChanged': onFeedOrientationChanged,
+        if (onFeedIndexChanged != null)
+          'onFeedIndexChanged': onFeedIndexChanged,
       };
       final t = transition ?? Transition.noTransition;
       if (DeviceUtils.isDesktop) {
@@ -154,6 +166,7 @@ class AppRoutes {
             activeFeedTabId: activeFeedTabId,
             onFeedTabTap: onFeedTabTap,
             onFeedOrientationChanged: onFeedOrientationChanged,
+            onFeedIndexChanged: onFeedIndexChanged,
           ),
           transition: t,
           duration: Duration.zero,
@@ -170,6 +183,7 @@ class AppRoutes {
           activeFeedTabId: activeFeedTabId,
           onFeedTabTap: onFeedTabTap,
           onFeedOrientationChanged: onFeedOrientationChanged,
+          onFeedIndexChanged: onFeedIndexChanged,
         ),
         transition: t,
         duration: Duration.zero,

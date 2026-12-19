@@ -20,6 +20,7 @@ import '../../service/service_main/view/service_mobile_view.dart';
 import '../../process/views/app_process_list_page.dart';
 import '../../docker/view/docker_manager_view.dart';
 import '../../transmission/transmission_view.dart';
+import '../../libtorrent/libtorrent_view.dart';
 import '../../notes/view/notes_view.dart';
 import '../../photoBackup/controller/photo_backup_controller.dart';
 import '../../../utils/device_utils.dart';
@@ -260,6 +261,9 @@ class AppHomeController extends GetxController {
       return;
     } else if (app == 'transmission') {
       Get.to(() => const TransmissionView(appMode: true));
+      return;
+    } else if (app == 'libtorrent') {
+      Get.to(() => const LibtorrentView(appMode: true));
       return;
     } else if (app == 'note') {
       Get.to(() => const NotesView(appMode: true));

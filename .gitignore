@@ -10,10 +10,28 @@ yarn.lock
 logs/**/*
 .env
 flutter_client/android/nascabos-pwd-nascab.jks
-electron_server/onnx_models/faces/insightFace/model.onnxelectron_server/data_serve_test/
-electron_server/_serve_test.log
+electron_server/onnx_models/faces/insightFace/model.onnx
+electron_server/data_serve_test/
+electron_server/_token.txt
+electron_server/_login2.json
+electron_server/_lt_*.js
+electron_server/_serve_*.log
+electron_server/_src.txt
+electron_server/_serve_err.log
+electron_server/_serve_out.log
+electron_server/console.log('ERR'
+electron_server/{try{const
+flutter_client/_enc_test.txt
+electron_server/native/libtorrent_sidecar/.persist_test
+.workbuddy/tmp/
+.zcode/
 release_out/
 
-electron_server/data_serve_test/
-electron_server/_serve_test.log
-release_out/
+# libtorrent sidecar build artifacts (do not commit)
+third_party/
+electron_server/native/libtorrent_sidecar/build/
+electron_server/_asar_live/
+electron_server/_pkg_probe/
+
+# local dev runtime data (dev DB / downloads created when running npm start)
+electron_server/data/

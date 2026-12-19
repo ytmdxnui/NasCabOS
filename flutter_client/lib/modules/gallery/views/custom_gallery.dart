@@ -407,6 +407,8 @@ class _CustomGalleryState extends State<CustomGallery>
                                         quarterTurns: rotation,
                                         child: CustomExtendedImage(
                                           imageUrl: item['url'] ?? '',
+                                          placeholderUrl:
+                                              item['thumbUrl']?.toString(),
                                           fit: BoxFit.contain,
                                           mode: ExtendedImageMode.gesture,
                                           initGestureConfigHandler: (state) {

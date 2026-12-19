@@ -9,6 +9,8 @@ const videoFavoriteController = require('./favorite/videoFavoriteController');
 const videoFeedController = require('./feed/videoFeedController');
 const shortVideoTagController = require('./shortVideo/shortVideoTagController');
 const externalMediaController = require('./external_media/externalMediaController');
+const externalMediaDownloadService = require('./external_media/externalMediaDownloadService');
+const externalMediaCache = require('./external_media/externalMediaCache');
 const videoDislikeController = require('./dislike/videoDislikeController');
 const videoCollectionController = require('./collection/videoCollectionController');
 const videoSmartAlbumController = require('./smartAlbum/videoSmartAlbumController');
@@ -65,6 +67,19 @@ router.post('/short_video/tags/get', authenticateJWT, shortVideoTagController.ge
 router.post('/short_video/tags/save', authenticateJWT, shortVideoTagController.saveTags);
 
 // 外链媒体内置 App：自有/公开直链入库、随机刷、标记（按用户隔离）
+// 外链代理配置是服务级全局项（配置表 external_media_proxy），但每个 express worker 各有一份
+// 进程内缓存：这里在每个外链请求前从配置表刷新，避免「保存/测试在 A 进程生效、解析落在 B 进程读到空代理」。
+// 图片/分片代理是高频请求，用 2s 节流；其余接口强制读最新配置。
+router.use('/external_media', (req, res, next) => {
+  const p = String(req.path || '');
+  const force = p !== '/image_proxy' && p !== '/stream_proxy';
+  // 统一缓存根（external_media_cache_root）也是服务级全局项，多 worker 各有一份进程内缓存，
+  // 每个外链请求前顺带刷新一次（10s 节流的 ensureLoaded），保证设置保存后各 worker 都生效。
+  Promise.all([
+    externalMediaDownloadService.refreshProxyFromConfig(force).catch(() => {}),
+    externalMediaCache.ensureLoaded(force).catch(() => {}),
+  ]).then(() => next());
+});
 router.post('/external_media/import', authenticateJWT, externalMediaController.importUrls);
 router.post('/external_media/feed', authenticateJWT, externalMediaController.getFeed);
 router.post('/external_media/list', authenticateJWT, externalMediaController.list);
@@ -72,12 +87,15 @@ router.post('/external_media/mark', authenticateJWT, externalMediaController.mar
 router.post('/external_media/played', authenticateJWT, externalMediaController.reportPlayed);
 router.post('/external_media/remove', authenticateJWT, externalMediaController.remove);
 router.post('/external_media/reprobe', authenticateJWT, externalMediaController.reprobe);
+router.post('/external_media/backfill_dims', authenticateJWT, externalMediaController.backfillDims);
 router.post('/external_media/images', authenticateJWT, externalMediaController.images);
 // 外链图片代理（Image.network 无法带 JWT，GET 直连，仅转发 image/*）
 router.get('/external_media/image_proxy', externalMediaController.imageProxy);
 // 外链流代理（m3u8 重写 / 分片透传，供 video 标签与 hls.js 直接访问，GET 直连）
 router.get('/external_media/stream_proxy', externalMediaController.streamProxy);
 router.post('/external_media/resolve', authenticateJWT, externalMediaController.resolve);
+// 短视频按位置窗口预取（仅 short 分区；每次最多 10 条）
+router.post('/external_media/preload_short', authenticateJWT, externalMediaController.preloadShort);
 // 阶段2：分页列表 / 源管理 / 下载到 NAS
 router.post('/external_media/list_paged', authenticateJWT, externalMediaController.listPaged);
 router.post('/external_media/favorites', authenticateJWT, externalMediaController.favorites);
@@ -92,6 +110,9 @@ router.post('/external_media/link/save', authenticateJWT, externalMediaControlle
 router.post('/external_media/link/remove', authenticateJWT, externalMediaController.linkRemove);
 router.post('/external_media/download/root/get', authenticateJWT, externalMediaController.downloadRootGet);
 router.post('/external_media/download/root/set', authenticateJWT, externalMediaController.downloadRootSet);
+router.post('/external_media/cache/root/get', authenticateJWT, externalMediaController.cacheRootGet);
+router.post('/external_media/cache/root/set', authenticateJWT, externalMediaController.cacheRootSet);
+router.post('/external_media/cache/clear', authenticateJWT, externalMediaController.cacheClear);
 router.post('/external_media/download/one', authenticateJWT, externalMediaController.downloadOne);
 router.post('/external_media/download/start', authenticateJWT, externalMediaController.downloadStart);
 router.post('/external_media/download/image', authenticateJWT, externalMediaController.downloadImage);
@@ -100,6 +121,14 @@ router.post('/external_media/download/task', authenticateJWT, externalMediaContr
 router.post('/external_media/proxy/get', authenticateJWT, externalMediaController.proxyGet);
 router.post('/external_media/proxy/set', authenticateJWT, externalMediaController.proxySet);
 router.post('/external_media/proxy/test', authenticateJWT, externalMediaController.proxyTest);
+// 磁力站解析 / 搜索 / 详情（内存解析，不落库）
+router.post('/external_media/magnet/list', authenticateJWT, externalMediaController.magnetList);
+router.post('/external_media/magnet/search', authenticateJWT, externalMediaController.magnetSearch);
+router.post('/external_media/magnet/detail', authenticateJWT, externalMediaController.magnetDetail);
+router.post('/external_media/magnet/direct', authenticateJWT, externalMediaController.magnetDirect);
+router.post('/external_media/magnet/source/get', authenticateJWT, externalMediaController.magnetSourceGet);
+router.post('/external_media/magnet/source/set', authenticateJWT, externalMediaController.magnetSourceSet);
+router.post('/external_media/magnet/source/ensure', authenticateJWT, externalMediaController.magnetSourceEnsure);
 
 // 「不喜爱」标记（与「喜爱」互斥）与管理员统计/批量删除
 router.post('/dislike/add', authenticateJWT, videoDislikeController.add);

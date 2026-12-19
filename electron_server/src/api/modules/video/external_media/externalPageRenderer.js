@@ -8,6 +8,8 @@
  * 一个会话内复用同一个窗口（保留 Cookie / 校验通过状态），翻页时后续页渲染更快。
  */
 
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const http = require('http');
 const { spawn } = require('child_process');
@@ -167,13 +169,54 @@ function createChildSession() {
   let port = 0;
   let disposed = false;
   let readyWaiters = [];
+  // 「端口就绪」同时用 stdout 与临时文件握手：Windows 上 Electron 是 GUI 子系统进程，
+  // 被 spawn 后 stdout 管道未必可靠，文件握手确保打包版也能拿到子进程端口。
+  let portFile = '';
+  let portPollTimer = null;
+
+  function cleanupPortFile() {
+    if (portPollTimer) {
+      clearInterval(portPollTimer);
+      portPollTimer = null;
+    }
+    if (portFile) {
+      try { fs.unlinkSync(portFile); } catch (_) {}
+    }
+  }
+
+  function markReady(p) {
+    const n = Number(p) || 0;
+    if (n <= 0) return;
+    port = n;
+    if (portPollTimer) {
+      clearInterval(portPollTimer);
+      portPollTimer = null;
+    }
+    const ws = readyWaiters;
+    readyWaiters = [];
+    ws.forEach((fn) => fn(true));
+  }
 
   function spawnChild() {
     if (disposed || child) return;
+    cleanupPortFile();
     const env = Object.assign({}, process.env);
     delete env.ELECTRON_RUN_AS_NODE;
     env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
     env.EXTERNAL_MEDIA_PROXY = currentProxyForChild();
+    // 打包后的 exe 不会再按「脚本路径」参数运行任意入口（会被当成应用参数启动整套主程序），
+    // 因此用环境变量让同一个 exe 在主入口最早期进入渲染子进程分支（见 main_nascab_os.js）。
+    env.NASCAB_RENDER_WORKER = '1';
+    try {
+      portFile = path.join(
+        os.tmpdir(),
+        `nascab_render_${process.pid}_${Date.now()}_${Math.floor(Math.random() * 1e6)}.port`
+      );
+      env.EXTERNAL_RENDER_PORT_FILE = portFile;
+      try { fs.unlinkSync(portFile); } catch (_) {}
+    } catch (_) {
+      portFile = '';
+    }
     const worker = path.join(__dirname, 'externalPageRenderWorker.js');
     let c;
     try {
@@ -195,13 +238,17 @@ function createChildSession() {
         if (!line) continue;
         if (line.includes('@@RENDER_READY@@')) {
           const m = line.match(/@@RENDER_READY@@([\s\S]*)$/);
+          let p = 0;
           try {
             const info = JSON.parse((m && m[1]) || '{}');
-            if (info && info.port) port = Number(info.port);
+            if (info && info.port) p = Number(info.port);
           } catch (_) {}
-          const ws = readyWaiters;
-          readyWaiters = [];
-          ws.forEach((fn) => fn(port > 0));
+          if (p > 0) markReady(p);
+          else {
+            const ws = readyWaiters;
+            readyWaiters = [];
+            ws.forEach((fn) => fn(false));
+          }
         } else if (line.includes('@@RENDER_ERR@@')) {
           const ws = readyWaiters;
           readyWaiters = [];
@@ -211,9 +258,23 @@ function createChildSession() {
       if (buf.length > 16 * 1024 * 1024) buf = '';
     });
     c.stderr.on('data', () => {});
+    if (portFile) {
+      portPollTimer = setInterval(() => {
+        if (port > 0) return;
+        try {
+          if (!fs.existsSync(portFile)) return;
+          const txt = fs.readFileSync(portFile, 'utf8') || '';
+          if (!txt.trim()) return;
+          const info = JSON.parse(txt);
+          if (info && info.port) markReady(info.port);
+        } catch (_) {}
+      }, 120);
+      if (portPollTimer.unref) portPollTimer.unref();
+    }
     c.on('error', () => {
       if (child === c) child = null;
       port = 0;
+      cleanupPortFile();
       const ws = readyWaiters;
       readyWaiters = [];
       ws.forEach((fn) => fn(false));
@@ -221,6 +282,7 @@ function createChildSession() {
     c.on('exit', () => {
       if (child === c) child = null;
       port = 0;
+      cleanupPortFile();
       const ws = readyWaiters;
       readyWaiters = [];
       ws.forEach((fn) => fn(false));
@@ -337,6 +399,7 @@ function createChildSession() {
     const c = child;
     child = null;
     port = 0;
+    cleanupPortFile();
     const ws = readyWaiters;
     readyWaiters = [];
     ws.forEach((fn) => fn(false));

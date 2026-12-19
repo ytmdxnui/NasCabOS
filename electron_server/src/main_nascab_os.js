@@ -1,4 +1,38 @@
 'use strict';
+
+// 外链解析渲染子进程入口：打包后的 Electron exe 不再支持「脚本路径」参数启动任意入口
+// （会被当作应用参数启动整套主程序），因此 express worker 通过环境变量复用同一个 exe，
+// 在最早期进入独立的渲染子进程分支（独立 userData，不抢主程序单例锁/窗口/托盘）。
+if (process.env.NASCAB_RENDER_WORKER === '1') {
+  try {
+    const _fs = require('fs');
+    const _os = require('os');
+    const _path = require('path');
+    const _electron = require('electron');
+    const _app = _electron && _electron.app;
+    if (_app) {
+      try {
+        if (process.platform === 'win32' && typeof _app.disableHardwareAcceleration === 'function') {
+          _app.disableHardwareAcceleration();
+          _app.commandLine.appendSwitch('disable-gpu');
+          _app.commandLine.appendSwitch('disable-gpu-compositing');
+          _app.commandLine.appendSwitch('use-angle', 'swiftshader');
+        }
+      } catch (_) {}
+      if (typeof _app.setPath === 'function') {
+        const base = process.env.userDataFolder || _app.getPath('userData') || _os.tmpdir();
+        const dir = _path.join(base, 'external_render_worker');
+        const sessionDir = _path.join(dir, 'session');
+        try { _fs.mkdirSync(sessionDir, { recursive: true }); } catch (_) {}
+        try { _app.setPath('userData', dir); } catch (_) {}
+        try { _app.setPath('sessionData', sessionDir); } catch (_) {}
+      }
+    }
+  } catch (_) {}
+  require('./api/modules/video/external_media/externalPageRenderWorker');
+  return;
+}
+
 let app, shell, ipcMain;
 const fs = require('fs');
 const os = require('os');

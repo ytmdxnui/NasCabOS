@@ -102,6 +102,11 @@ if (!electron || typeof electron !== 'object' || !electron.app || !electron.Brow
   app.whenReady().then(() => {
     server.listen(0, '127.0.0.1', () => {
       const port = server.address() && server.address().port;
+      // 文件握手：Windows 上 GUI 进程的 stdout 管道不一定可靠，父进程轮询该文件拿端口
+      try {
+        const pf = process.env.EXTERNAL_RENDER_PORT_FILE;
+        if (pf) require('fs').writeFileSync(pf, JSON.stringify({ port }));
+      } catch (_) {}
       rawSend('@@RENDER_READY@@' + JSON.stringify({ port }));
     });
   });

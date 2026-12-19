@@ -250,6 +250,10 @@ app.use('/api/docker', dockerApi);
 const transmissionApi = require('./modules/transmission/transmissionRouter');
 app.use('/api/transmission', transmissionApi);
 
+// libtorrent 边下边播 sidecar 相关api
+const libtorrentApi = require('./modules/libtorrent/libtorrentRouter');
+app.use('/api/libtorrent', libtorrentApi);
+
 // MediaTool相关api
 const mediaToolApi = require('./modules/mediaTool/mediaToolRouter');
 app.use('/api/mediaTool', mediaToolApi);

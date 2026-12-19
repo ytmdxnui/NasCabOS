@@ -22,6 +22,7 @@ const processMonitor = require('./processMonitor');
 const terminalSessions = require('./terminalSessions');
 const dockerTasks = require('./dockerTasks');
 const transmission = require('./transmission');
+const libtorrent = require('./libtorrent');
 
 const handlers = {
   ...expressLifecycle,
@@ -48,6 +49,7 @@ const handlers = {
   ...terminalSessions.handlers,
   ...dockerTasks,
   ...transmission,
+  ...libtorrent,
 };
 
 function dispatchExpressMessage(ctx) {

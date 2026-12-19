@@ -8,7 +8,7 @@ const externalMediaService = require('./externalMediaService');
 const externalPageScraper = require('./externalPageScraper');
 const Logger = require('../../../../utils/logger');
 
-const VALID_ZONES = new Set(['image', 'video', 'short']);
+const VALID_ZONES = new Set(['image', 'video', 'short', 'magnet']);
 
 let _schemaReady = null;
 function ensureSchema() {
@@ -23,6 +23,14 @@ function ensureSchema() {
             this.select('id').from(tableExternalSource.tableName).where({ zone: 'image' });
           })
           .whereNot('zone', 'image')
+          .update({ zone: 'image' });
+      } catch (_) {}
+      // 一次性分区修复：磁力区里混入的非磁力条目（解析失败时抓到的广告页/图片）
+      // 归位到图片区，杜绝「图片跑磁力区」的存量坏数据。
+      try {
+        await _knex()(tableExternalMedia.tableName)
+          .where({ zone: 'magnet' })
+          .whereNot('media_type', 'magnet')
           .update({ zone: 'image' });
       } catch (_) {}
     })().catch(err => {
@@ -191,29 +199,110 @@ class ExternalSourceService {
       }
     }
 
-    // 同步入库：把该源的 URL 写进 external_media，绑定 source_id / zone / title
-    let info = { added: 0, skipped: 0, total: 0, error: '' };
-    try {
-      info = await this._syncItems(uid, sourceId, zone, name, urls);
-    } catch (e) {
-      info = { added: 0, skipped: 0, total: 0, error: String((e && e.message) || e).slice(0, 300) };
-      Logger.warn('[externalSource.save] sync failed:', info.error);
+    // 源保存后立即返回，解析在后台异步执行：
+    // 客户端轮询即可看到「解析一条显示一条」，不用一直等整个站点解析完。
+    if (urls.length && sourceId > 0) {
+      await knex(tableExternalSource.tableName)
+        .where({ uid, id: sourceId })
+        .update({ sync_status: 3, sync_error: null, mtime: now })
+        .catch(() => {});
+      setImmediate(() => {
+        this.sync(user, sourceId).catch((e) => {
+          Logger.warn('[externalSource.save] background sync failed:', e && e.message);
+        });
+      });
+      const row = await knex(tableExternalSource.tableName).where({ uid, id: sourceId }).first().catch(() => null);
+      let total = 0;
+      try {
+        const countRow = await knex(tableExternalMedia.tableName)
+          .where({ uid, source_id: sourceId })
+          .count({ c: '*' })
+          .first();
+        total = _toInt(countRow && countRow.c);
+      } catch (_) {}
+      return {
+        source: row ? _rowToSource(row) : null,
+        added: 0,
+        skipped: 0,
+        total,
+        sync_error: '',
+        syncing: true,
+        urlCount: urls.length,
+      };
     }
-    const syncStatus = !urls.length ? 0 : !info.error && (info.added > 0 || info.skipped > 0 || info.total > 0) ? 1 : 2;
-    const syncError = syncStatus === 2 ? (info.error || 'no_items_imported') : null;
+
+    // 没有 URL 的源：直接标记为已同步（空源）
     await knex(tableExternalSource.tableName)
       .where({ uid, id: sourceId })
-      .update({ sync_status: syncStatus, sync_error: syncError, last_sync_at: new Date() })
+      .update({ sync_status: 0, sync_error: null })
       .catch(() => {});
     const row = await knex(tableExternalSource.tableName).where({ uid, id: sourceId }).first().catch(() => null);
     return {
       source: row ? _rowToSource(row) : null,
-      added: info.added,
-      skipped: info.skipped,
-      total: info.total,
-      sync_error: syncError || '',
-      urlCount: urls.length,
+      added: 0,
+      skipped: 0,
+      total: 0,
+      sync_error: '',
+      syncing: false,
+      urlCount: 0,
     };
+  }
+
+  /** 确保「磁力站」存在一条 zone=magnet 的顶层源。
+   *  磁力内容通常来自磁力站搜索/翻页导入，历史上不入 external_source，导致分区里没有源可选、
+   *  顺序/随机同步也没有目标源。这里按已保存的磁力站地址补齐源行（幂等、不触发整站解析），
+   *  并把历史无源磁力条目（source_id=0）归到这条源下，随后顺序/随机同步与源过滤即可复用统一链路。 */
+  async ensureMagnetSource(user, url) {
+    await ensureSchema();
+    const uid = _getUid(user);
+    if (!uid) return null;
+    const knex = _knex();
+    let listUrl = _str(url);
+    if (!listUrl) {
+      // 没有保存的磁力站地址：从历史磁力条目的 origin_url 推回站点地址
+      const sample = await knex(tableExternalMedia.tableName)
+        .where({ uid, zone: 'magnet' })
+        .where('origin_url', 'like', 'http%')
+        .orderBy('id', 'desc')
+        .first()
+        .catch(() => null);
+      listUrl = _str(sample && sample.origin_url);
+    }
+    if (!listUrl) return null;
+    const rows = await knex(tableExternalSource.tableName)
+      .where({ uid, zone: 'magnet', parent_id: 0 })
+      .orderBy('id', 'asc')
+      .catch(() => []);
+    const hit = rows.find(r => _parseUrls(r.urls).includes(listUrl)) || rows[0];
+    if (hit) return hit;
+    let host = '磁力站';
+    try { host = new URL(listUrl).host || host; } catch (_) {}
+    const now = new Date();
+    const inserted = await knex(tableExternalSource.tableName)
+      .insert({
+        uid,
+        parent_id: 0,
+        zone: 'magnet',
+        name: host,
+        urls: JSON.stringify([listUrl]),
+        enabled: 1,
+        sort_order: 0,
+        mtime: now,
+        ctime: now,
+      }, 'id')
+      .catch(() => null);
+    const first = Array.isArray(inserted) ? inserted[0] : inserted;
+    const sid = _toInt(first && typeof first === 'object' ? first.id : first);
+    if (sid <= 0) return null;
+    // 历史磁力条目归属到这条磁力源，按源过滤时也能看到
+    await knex(tableExternalMedia.tableName)
+      .where({ uid, zone: 'magnet' })
+      .where(function () {
+        this.whereNull('source_id').orWhere('source_id', 0);
+      })
+      .update({ source_id: sid })
+      .catch(() => {});
+    return await knex(tableExternalSource.tableName).where({ uid, id: sid }).first().catch(() => null);
   }
 
   /** 重新同步某个源/分类标签（用于失败重试、每日内容更新与手动刷新） */
@@ -222,6 +311,20 @@ class ExternalSourceService {
     const uid = _getUid(user);
     const rowId = _toInt(id);
     if (!uid || !rowId) return null;
+    // 同一源同一时间只跑一个同步任务：保存后的后台解析与手动刷新共用，
+    // 避免并发重复抓取与重复写库。
+    if (!this._syncJobs) this._syncJobs = new Map();
+    const jobKey = `${uid}:${rowId}`;
+    if (this._syncJobs.has(jobKey)) return this._syncJobs.get(jobKey);
+    const job = this._doSync(user, rowId).finally(() => {
+      this._syncJobs.delete(jobKey);
+    });
+    this._syncJobs.set(jobKey, job);
+    return job;
+  }
+
+  async _doSync(user, rowId) {
+    const uid = _getUid(user);
     const knex = _knex();
     const row = await knex(tableExternalSource.tableName).where({ uid, id: rowId }).first().catch(() => null);
     if (!row) return null;
@@ -229,6 +332,13 @@ class ExternalSourceService {
     const name = _str(row.name);
     const urls = _parseUrls(row.urls);
     let info = { added: 0, skipped: 0, total: 0, error: '' };
+    if (urls.length) {
+      // 同步状态 3 = 解析中：客户端可据此展示进度并边解析边刷新内容
+      await knex(tableExternalSource.tableName)
+        .where({ uid, id: rowId })
+        .update({ sync_status: 3, sync_error: null })
+        .catch(() => {});
+    }
     try {
       info = await this._syncItems(uid, rowId, zone, name, urls);
     } catch (e) {
@@ -303,9 +413,10 @@ class ExternalSourceService {
     let skipped = 0;
     let usedPage = 0;
     let error = '';
-    // 最多尝试 5 页：空页（越界）缩小范围重新随机；内容全已导入（added=0）也换一页再试，
-    // 尽量每次调用都能找到新内容而不是反复落在已导入的旧页上
-    for (let attempt = 0; attempt < 5 && !added; attempt++) {
+    // 最多尝试 8 页：空页/已导入页都换一页再试，不缩小范围（单次失败不代表到底）；
+    // 站点页数常被分页条低估，命中范围末页时继续往后扩展，实现「一直拉取」。
+    let emptyStreak = 0;
+    for (let attempt = 0; attempt < 8 && !added; attempt++) {
       const n = randInt(1, maxPage);
       let html = '';
       if (n === 1) {
@@ -329,15 +440,28 @@ class ExternalSourceService {
           }
         }
       }
-      const entries = html ? externalPageScraper.parseListing(html, listUrl) : [];
-      if (!entries.length) {
-        // 越界页：缩小范围重新随机（确定性判断错的也降级为浮动估计）
-        if (n > 1) {
-          maxPage = Math.max(1, n - 1);
-          certain = false;
+      // 磁力区不用通用 parseListing 预检（磁力列表是 <tr> + magnet 锚点，通用解析只出广告像素）
+      if (zone !== 'magnet') {
+        const entries = html ? externalPageScraper.parseListing(html, listUrl) : [];
+        if (!entries.length) {
+          // 空页只跳过本次，不缩小范围：站点抖动/反爬会导致偶发空页
+          emptyStreak++;
+          if (emptyStreak >= 3 && !certain && maxPage < 500) {
+            maxPage = Math.min(500, maxPage + randInt(1, 2));
+            emptyStreak = 0;
+          }
+          continue;
+        }
+      } else if (!html) {
+        // 磁力页抓取失败：跳过本次重试其他页
+        emptyStreak++;
+        if (emptyStreak >= 3 && !certain && maxPage < 500) {
+          maxPage = Math.min(500, maxPage + randInt(1, 2));
+          emptyStreak = 0;
         }
         continue;
       }
+      emptyStreak = 0;
       // 把「随机页 URL」整页交给统一导入器展开（与源同步同路径：列表页只存标题+封面，
       // 详情点开再解析，避免逐条探测详情页拖慢刷新）；n=1 用源地址本身
       const pageUrl =
@@ -354,8 +478,13 @@ class ExternalSourceService {
         error = String((e && e.message) || e).slice(0, 300);
         Logger.warn('[externalSource.syncRandom] import failed:', error);
       }
-      // 在当前边界上仍拉到内容 → 站点在增长，范围外扩 1~2 页（仅浮动估计模式）
-      if (!certain && usedPage >= maxPage) {
+      // 拉到内容且页码已到/超过边界 → 站点页数比探测值多，范围持续外扩
+      if (usedPage >= maxPage) {
+        if (certain) certain = false; // 探测的总页数被证伪，转为浮动估计
+        maxPage = Math.min(2000, Math.max(maxPage, usedPage) + randInt(1, 2));
+      }
+      // 全部命中已导入页（added=0）也外扩一点，避免随机总落在旧页
+      if (!added && template && maxPage < 2000) {
         maxPage = Math.min(2000, maxPage + randInt(1, 2));
       }
     }
@@ -433,9 +562,15 @@ class ExternalSourceService {
     let added = 0;
     let skipped = 0;
     let error = '';
-    // 最多尝试 5 页：越界/空页跳到下一页，直到成功导入一页为止
-    for (let attempt = 0; attempt < 5; attempt++) {
-      if (template && n > maxPage) n = 1; // 到底回到第 1 页循环
+    // 连续空页达到 3 次才认为到底（单次抓取失败不再永久缩小范围）；
+    // 站点分页条常只列出前几页，超出探测页数时继续往后探并扩展 maxPage。
+    let emptyStreak = 0;
+    let gotNew = false;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      if (template && n > maxPage && emptyStreak < 3) {
+        maxPage = n; // 探测到更多页：扩展范围，"certain" 降级为估计
+        certain = false;
+      }
       let html = '';
       if (n === 1) {
         if (!page1Html) await probePage1();
@@ -460,17 +595,32 @@ class ExternalSourceService {
       } else {
         break; // 站点没有可识别的分页模板：无法顺序翻页
       }
-      const entries = html ? externalPageScraper.parseListing(html, listUrl) : [];
-      if (!entries.length) {
-        if (n > 1) {
-          // 越界空页：缩小范围，继续往后找
-          maxPage = Math.max(1, n - 1);
-          certain = false;
+      // 磁力区不能用通用 parseListing 做「有无内容」预检：磁力列表是 <tr> 表格里的
+      // magnet 锚点，parseListing 只会返回广告像素，导致下拉翻页被误判为空页而中止。
+      // 交给 importUrls 的磁力分支（fetchMagnetListing）直接解析这一页。
+      const isMagnetZone = zone === 'magnet';
+      if (!isMagnetZone) {
+        const entries = html ? externalPageScraper.parseListing(html, listUrl) : [];
+        if (!entries.length) {
+          emptyStreak++;
+          if (emptyStreak >= 3) {
+            if (template) { n = 1; emptyStreak = 0; continue; } // 连续空页：回到第 1 页循环
+            break;
+          }
           n++;
           continue;
         }
-        break; // 第 1 页就没内容：站点异常，本次结束
+      } else if (!html) {
+        // 磁力页抓取失败：跳到下一页，多次失败才判定到底（不永久缩小范围）
+        emptyStreak++;
+        if (emptyStreak >= 3) {
+          if (template) { n = 1; emptyStreak = 0; continue; }
+          break;
+        }
+        n++;
+        continue;
       }
+      emptyStreak = 0;
       const pageUrl = n === 1 ? listUrl : externalPageScraper.pageUrlFromTemplate(template, n);
       try {
         const res = await externalMediaService.importUrls(
@@ -479,6 +629,7 @@ class ExternalSourceService {
         );
         added = _toInt(res && res.added);
         skipped = _toInt(res && res.skipped);
+        gotNew = added > 0;
         break;
       } catch (e) {
         error = String((e && e.message) || e).slice(0, 300);
@@ -487,8 +638,9 @@ class ExternalSourceService {
       }
     }
 
-    // 进度推进：成功抓到 n 页 → 下次从 n+1 开始；没模板或已到底 → 回到第 1 页
-    const nextPage = template && n < maxPage ? n + 1 : 1;
+    // 进度推进：抓到新内容 → 下次从 n+1 继续；全是旧内容也前进（避免卡在同一页反复空转）
+    const nextPage = template ? n + 1 : 1;
+    void gotNew;
     const syncStatus = error ? 2 : (added > 0 || skipped > 0 ? 1 : 2);
     const syncError = syncStatus === 2 ? (error || 'no_items_imported') : null;
     await knex(tableExternalSource.tableName)
@@ -524,18 +676,28 @@ class ExternalSourceService {
     let error = '';
     if (urls.length) {
       const existing = await knex(tableExternalMedia.tableName)
-        .select('id', 'url')
+        .select('id', 'url', 'media_type')
         .where({ uid })
         .whereIn('url', urls)
         .catch(() => []);
-      const map = new Map((existing || []).map(r => [r.url, _toInt(r.id)]));
+      const map = new Map((existing || []).map(r => [r.url, r]));
 
       const toImport = [];
       for (const url of urls) {
-        const hit = map.get(url);
-        if (hit) {
-          await knex(tableExternalMedia.tableName).where({ uid, id: hit }).update({
-            source_id: sourceId, zone, title, mtime: now,
+        const hitRow = map.get(url);
+        const hitMediaType = hitRow ? _str(hitRow.media_type) : '';
+        // 视频区/短视频区里，源 URL 曾被旧解析存成图集（page/image）属于过期记录：
+        // 重新走一遍导入解析（站点规则展开后会自动替换成条目列表），不能只更新归属而跳过解析
+        const staleGalleryInVideo = hitRow && (zone === 'video' || zone === 'short')
+          && (hitMediaType === 'page' || hitMediaType === 'image' || hitMediaType === 'unknown');
+        if (hitRow && !staleGalleryInVideo) {
+          // 磁力源只接管真正的 magnet 条目；历史遗留的 page/image 广告条目不得被
+          // 强行改写成 zone='magnet'（否则「图片跑磁力区」），保持其原分区。
+          const hitZone = (zone === 'magnet' && _str(hitRow.media_type) !== 'magnet')
+            ? _str(hitRow.zone) || 'image'
+            : zone;
+          await knex(tableExternalMedia.tableName).where({ uid, id: _toInt(hitRow.id) }).update({
+            source_id: sourceId, zone: hitZone, title, mtime: now,
           }).catch(() => {});
         } else {
           toImport.push({ url, name: title, title, zone, source_id: sourceId, origin_url: url, zone_auto: true });
@@ -551,6 +713,17 @@ class ExternalSourceService {
           error = String((e && e.message) || e).slice(0, 300);
           Logger.warn('[externalSource._syncItems] import failed:', error);
         }
+      }
+
+      // 视频/短视频源：把该源下宽高仍未知的条目经代理 ffprobe 补探测一次，
+      // 让横竖屏推送有真实分辨率可用（刷视频站的 HLS 条目导入时是 prescanned，
+      // 宽高写死 0，方向过滤一直空转）。异步执行，不阻塞同步返回。
+      if (zone === 'short' || zone === 'video') {
+        setImmediate(() => {
+          externalMediaService
+            .backfillDimensions({ id: uid, username: '' }, { sourceId, zone, limit: 120, concurrency: 3 })
+            .catch((e) => Logger.warn('[externalSource._syncItems] backfillDims failed:', e && e.message));
+        });
       }
 
       // 该源 URL 列表中已移除的旧链接：只清理由它展开出来的条目（origin_url 匹配），
@@ -583,9 +756,20 @@ class ExternalSourceService {
         .whereIn('media_type', ['unknown', 'page'])
         .limit(10)
         .catch(() => []);
-      for (const r of stale || []) {
-        await externalMediaService.reprobe({ id: uid }, r.id).catch(() => {});
+      const staleIds = (stale || []).map(r => r && r.id).filter(Boolean);
+      let staleCursor = 0;
+      const reprobeWorkers = [];
+      const REPROBE_CONCURRENCY = Math.min(3, staleIds.length);
+      for (let w = 0; w < REPROBE_CONCURRENCY; w++) {
+        reprobeWorkers.push((async () => {
+          while (true) {
+            const idx = staleCursor++;
+            if (idx >= staleIds.length) return;
+            await externalMediaService.reprobe({ id: uid }, staleIds[idx]).catch(() => {});
+          }
+        })());
       }
+      if (reprobeWorkers.length) await Promise.all(reprobeWorkers);
     } catch (_) {}
 
     const countRow = await knex(tableExternalMedia.tableName)

@@ -15,13 +15,18 @@ const tableExternalMedia = require('../../../../db/table/tableExternalMedia');
 const externalPageScraper = require('./externalPageScraper');
 const externalPageRenderer = require('./externalPageRenderer');
 const netUtil = require('./externalNetUtil');
+const streamCache = require('./externalStreamCache');
+const mediaCache = require('./externalMediaCache');
+const imageMime = require('./imageMime');
 const Logger = require('../../../../utils/logger');
 const ffmpegPath = require('../../../../libsPath/ffmpegPath');
+const VideoFfprobeUtil = require('../../../../utils/videoFfprobeUtil');
 // 须在任何 sharp 操作之前 require（内置 libvips 带 AVIF 解码）
 const sharpConfigured = require('../../../../utils/sharpConfigured');
 
 const CONFIG_KEY_ROOT = 'external_media_download_root';
 const CONFIG_KEY_PROXY = 'external_media_proxy';
+const CONFIG_KEY_MAGNET_SOURCE = 'external_media_magnet_source';
 const CONFIG_KEY_TASK_PREFIX = 'external_media_dl_task_';
 const DEFAULT_TIMEOUT_MS = 300000;
 const MAX_REDIRECTS = 5;
@@ -29,6 +34,9 @@ const IMAGE_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
 const _nodeBlockedHosts = new Set();
+// 外链代理配置在每个 express worker 内有进程级缓存；用短节流从配置表同步，保证多 worker 一致
+let _proxyConfigAt = 0;
+let _proxyConfigLoading = null;
 
 function _knex() {
   return knexUtil.getInstance(dbUtil.DB_PATHS.VIDEO_DB);
@@ -256,7 +264,7 @@ function fetchImageNodeBuffer(urlStr, headers, depth) {
               return next();
             }
             const ct = String(pres.headers['content-type'] || '').toLowerCase();
-            if (ct && !ct.startsWith('image/') && !ct.startsWith('application/octet-stream')) {
+            if (!imageMime.isImageContentType(ct)) {
               pres.resume();
               return next();
             }
@@ -302,7 +310,12 @@ function fetchImageNodeBuffer(urlStr, headers, depth) {
 async function fetchImageViaBrowser(session, urlStr, referer) {
   if (!session || typeof session.fetchResource !== 'function') return null;
   try {
-    const out = await session.fetchResource(urlStr, { referer: referer || '' });
+    // 硬超时：无渲染子进程环境下 fetchResource 会挂很久不返回，并发图片请求
+    // 占满浏览器到本站的连接槽，导致其他接口排队超时。限时快速失败释放连接。
+    const out = await Promise.race([
+      session.fetchResource(urlStr, { referer: referer || '' }),
+      new Promise((r) => setTimeout(() => r(null), 6000)),
+    ]);
     if (out && out.ok && out.bodyBase64) {
       return {
         ok: true,
@@ -362,7 +375,8 @@ async function fetchImageBuffer(rawUrl, referer) {
   return null;
 }
 
-/** 图片落盘到 dir/<baseNoExt><ext>；AVIF/HEIC 等在写盘前就地转码 JPEG；已存在且非空直接跳过（支持失败后重试续下） */
+/** 图片落盘到 dir/<baseNoExt><ext>；AVIF/HEIC 等在写盘前就地转码 JPEG；已存在且非空直接跳过（支持失败后重试续下）
+ *  优先命中统一图片缓存（浏览时已缓存好的图直接落盘，不再走网络）。 */
 async function saveImageToDir(url, dir, baseNoExt, referer) {
   const hint = imageExtHint(url);
   const jpgPath = path.join(dir, baseNoExt + '.jpg');
@@ -370,6 +384,20 @@ async function saveImageToDir(url, dir, baseNoExt, referer) {
   // 续下检查：优先看转码结果 jpg，再看原始格式文件
   if (await fileExistsNonEmpty(jpgPath)) return { ok: true, path: jpgPath, skipped: true };
   if (origPath && (await fileExistsNonEmpty(origPath))) return { ok: true, path: origPath, skipped: true };
+  // 统一图片缓存命中：浏览/缩略图阶段已把图缓存好，直接写盘（相当于“看完就缓存好了，下载秒取”）
+  try {
+    const cachedImg = mediaCache.readImage(mediaCache.imageCacheKey(url));
+    if (cachedImg && cachedImg.buffer && cachedImg.buffer.length) {
+      const ext0 = (cachedImg.contentType && extFromContentType(cachedImg.contentType)) || '.jpg';
+      const outC = path.join(dir, baseNoExt + ext0);
+      const tmpC = `${outC}.${process.pid}.part`;
+      try {
+        await fs.promises.writeFile(tmpC, cachedImg.buffer);
+        await fs.promises.rename(tmpC, outC);
+        return { ok: true, path: outC, skipped: false, fromCache: true };
+      } catch (_) { await cleanupFile(tmpC); }
+    }
+  } catch (_) {}
   const img = await fetchImageBuffer(url, referer);
   if (!img || !img.ok || !img.buffer || !img.buffer.length) return { ok: false, path: '' };
   let ext = hint || extFromContentType(img.contentType) || '.jpg';
@@ -398,19 +426,55 @@ async function saveImageToDir(url, dir, baseNoExt, referer) {
 // ---------- 视频下载 ----------
 
 function localServerOrigin() {
-  const port = Number(config.port || process.env.PORT || 6789) || 6789;
+  // express 多 worker 各自监听独立端口（WORKER_PORT）；config.port 并不存在，
+  // 旧实现固定打到 6789，ffmpeg 下载 HLS 时连不到当前 worker 的 stream_proxy。
+  const port = Number(
+    process.env.WORKER_PORT ||
+    process.env.PORT ||
+    (config.app && config.app.port) ||
+    config.port ||
+    6789
+  ) || 6789;
   return `http://127.0.0.1:${port}`;
 }
 
+/** 下载任务用的 Referer：仅页面地址作为来源页；媒体直链（与 play_url 相同）不发 Referer，
+ *  且剥离内嵌凭据，避免把带账号密码的媒体地址当 Referer 导致上游 403。 */
+function downloadRefererFor(row) {
+  const page = String((row && row.url) || '').trim();
+  const play = String((row && row.play_url) || '').trim();
+  if (!/^https?:\/\//i.test(page)) return '';
+  try {
+    const u = new URL(page);
+    u.username = '';
+    u.password = '';
+    const isMediaPath = /\.(m3u8|mp4|m4v|webm|mov|mkv|flv|ts)(\?|$)/i.test(u.pathname);
+    if (isMediaPath || page === play) return '';
+    return u.toString();
+  } catch (_) {
+    return '';
+  }
+}
+
 /** 通过本机流代理（自动剔除 SSAI 广告、分片走代理/直连路由）用 ffmpeg 下载 HLS 为 mp4 */
-function downloadHlsWithFfmpeg(row, outPath) {
+function downloadHlsWithFfmpeg(row, outPath, onBytes) {
   return new Promise(async resolve => {
     const playUrl = String(row.play_url || '').trim();
     if (!/^https?:\/\//i.test(playUrl)) return resolve({ ok: false, error: 'bad_play_url' });
+    const ref = downloadRefererFor(row);
+    const zone = String(row.zone || '') === 'short' ? 'short' : 'video';
+    // 只有「整组缓存已完成」时才直接从本地缓存转码（缓存完成了再启用，避免半截缓存导致下载出残片）；
+    // 未缓存完成时走下播直连上游，保证 ffmpeg 从头拿到完整播放列表与分片。
+    const groupKey = streamCache.groupKeyFor(playUrl, zone);
+    const cacheReady = streamCache.isGroupComplete(groupKey);
+    const cacheParam = cacheReady
+      ? `&cache=1&g=${encodeURIComponent(groupKey)}&zone=${zone}`
+      : '';
     const proxyUrl =
       `${localServerOrigin()}/api/video/external_media/stream_proxy` +
       `?url=${encodeURIComponent(playUrl)}` +
-      `&ref=${encodeURIComponent(String(row.url || ''))}`;
+      (ref ? `&ref=${encodeURIComponent(ref)}` : '') +
+      cacheParam;
     const tmp = `${outPath}.${process.pid}.part.mp4`;
     await ensureDir(path.dirname(outPath)).catch(() => {});
     const bin = ffmpegPath && ffmpegPath.path;
@@ -426,7 +490,8 @@ function downloadHlsWithFfmpeg(row, outPath) {
     try {
       child = spawn(
         bin,
-        ['-y', '-hide_banner', '-loglevel', 'error', '-i', proxyUrl, '-c', 'copy', '-movflags', '+faststart', tmp],
+        ['-y', '-hide_banner', '-loglevel', 'error', '-progress', 'pipe:1', '-nostats',
+          '-i', proxyUrl, '-c', 'copy', '-movflags', '+faststart', tmp],
         { windowsHide: true }
       );
     } catch (e) {
@@ -437,6 +502,22 @@ function downloadHlsWithFfmpeg(row, outPath) {
     }, 60 * 60 * 1000);
     child.stderr.on('data', d => {
       stderrTail = (stderrTail + d.toString()).slice(-600);
+    });
+    let lastByteReport = 0;
+    let progBuf = '';
+    child.stdout.on('data', d => {
+      if (typeof onBytes !== 'function') return;
+      progBuf = (progBuf + d.toString()).slice(-4096);
+      const lines = progBuf.split(/\r?\n/);
+      progBuf = lines.pop() || '';
+      for (const line of lines) {
+        const m = /^total_size=(\d+)$/.exec(line.trim());
+        if (!m) continue;
+        const now = Date.now();
+        if (now - lastByteReport < 800) continue;
+        lastByteReport = now;
+        try { onBytes(Number(m[1]) || 0); } catch (_) {}
+      }
     });
     child.on('error', e => {
       clearTimeout(timer);
@@ -460,7 +541,7 @@ function downloadHlsWithFfmpeg(row, outPath) {
 }
 
 /** 下载单条视频到 <root>/<zone>/<title>/<文件名>，返回 {ok, path, count, total} */
-async function downloadVideoItem(uid, row, root) {
+async function downloadVideoItem(uid, row, root, onBytes) {
   const zone = safeName(row.zone || 'video', 'video');
   const title = safeName(row.title || row.name || '未命名', 'untitled');
   const dir = path.join(root, zone, title);
@@ -470,15 +551,18 @@ async function downloadVideoItem(uid, row, root) {
   let base = safeName(row.name || row.title || 'media', 'media');
   if (/\.(mp4|m3u8|webm|mov|mkv|ts)$/i.test(base)) base = base.replace(/\.[^.]+$/, '');
   const ext = isHls ? '.mp4' : (extFromUrl(srcUrl) || '.mp4');
-  let out = path.join(dir, `${base}${ext}`);
-  let n = 1;
-  while (await fileExistsNonEmpty(out)) out = path.join(dir, `${base}_${n++}${ext}`);
+  const out = path.join(dir, `${base}${ext}`);
+  // 同名文件已存在（且非空）：视为已下载完成，直接返回成功，不再改名重下。
+  // 用户诉求：同一个名字下过就跳过，只提示成功，方便"下载=收藏"反复点。
+  if (await fileExistsNonEmpty(out)) {
+    return { ok: true, path: out, count: 1, total: 1, skipped: true };
+  }
 
   if (isHls) {
-    const res = await downloadHlsWithFfmpeg(row, out);
+    const res = await downloadHlsWithFfmpeg(row, out, onBytes);
     if (!res.ok) {
-      Logger.warn('[externalMedia.downloadVideo] hls failed', title, res.error);
-      return { ok: false, path: '', count: 0, total: 1 };
+      Logger.warn('[externalMedia.downloadVideo] hls failed', { title, error: res.error || '' });
+      return { ok: false, path: '', count: 0, total: 1, error: res.error || 'hls_failed' };
     }
     return { ok: true, path: out, count: 1, total: 1 };
   }
@@ -520,17 +604,31 @@ async function downloadImagePack(uid, rows, packTitle, root, onProgress) {
   await ensureDir(dir);
 
   let okCount = 0;
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    const extra = safeName(row.name || '', '');
-    const baseNoExt = extra ? `${String(i + 1).padStart(4, '0')}_${extra}` : String(i + 1).padStart(4, '0');
-    const r = await saveImageToDir(row.url, dir, baseNoExt, row.referer || '');
-    if (r.ok) okCount++;
-    if (typeof onProgress === 'function') {
-      try { onProgress(i + 1, rows.length, okCount); } catch (_) {}
+  let done = 0;
+  // 拉满速度：整包并发下载（原来逐张串行，几十张图要等很久）。
+  // 每张仍按序号命名，进度回调按完成数递增。
+  const concurrency = Math.max(1, Math.min(8, rows.length || 1));
+  let cursor = 0;
+  const worker = async () => {
+    while (true) {
+      const i = cursor++;
+      if (i >= rows.length) return;
+      const row = rows[i];
+      const extra = safeName(row.name || '', '');
+      const baseNoExt = extra ? `${String(i + 1).padStart(4, '0')}_${extra}` : String(i + 1).padStart(4, '0');
+      let ok = false;
+      try {
+        const r = await saveImageToDir(row.url, dir, baseNoExt, row.referer || '');
+        ok = !!(r && r.ok);
+      } catch (_) {}
+      if (ok) okCount++;
+      done++;
+      if (typeof onProgress === 'function') {
+        try { onProgress(done, rows.length, okCount); } catch (_) {}
+      }
     }
-    await _sleep(0);
-  }
+  };
+  await Promise.all(Array.from({ length: concurrency }, worker));
   return { ok: rows.length > 0 && okCount >= rows.length, path: okCount > 0 ? dir : '', count: okCount, total: rows.length };
 }
 
@@ -604,7 +702,7 @@ function newTaskId() {
 }
 
 /** 下载单条（图集 / 单图 / 视频）的统一入口；onProgress(done,total,okCount) 用于任务进度 */
-async function performItemDownload(uid, row, root, onProgress) {
+async function performItemDownload(uid, row, root, onProgress, onBytes) {
   const type = String(row.media_type || '');
   if (type === 'page' || (!type && String(row.images_json || '').length)) {
     const title = row.title || row.name || '图集';
@@ -639,7 +737,7 @@ async function performItemDownload(uid, row, root, onProgress) {
   if (typeof onProgress === 'function') {
     try { onProgress(0, 1, 0); } catch (_) {}
   }
-  const res = await downloadVideoItem(uid, row, root);
+  const res = await downloadVideoItem(uid, row, root, onBytes);
   if (typeof onProgress === 'function') {
     try { onProgress(res.ok ? 1 : 0, 1, res.ok ? 1 : 0); } catch (_) {}
   }
@@ -742,26 +840,32 @@ async function runDownloadItemTask(uid, taskId, row) {
   const task = await readTask(uid, taskId) || {
     id: taskId, status: 'running', total: 1, done: 0, failed: 0, message: '', startedAt: Date.now(), itemId: row.id,
   };
-  const root = await getDownloadRoot(uid);
-  task.status = 'running';
-  task.message = `${safeName(row.title || row.name || 'media', 'media')} 下载中…`;
-  await saveTask(uid, task);
-
+  const titleSafe = safeName(row.title || row.name || 'media', 'media');
   const knex = _knex();
   let res = { ok: false, path: '', count: 0, total: 1 };
   try {
+    const root = await getDownloadRoot(uid);
+    task.status = 'running';
+    task.message = `${titleSafe} 下载中…`;
+    await saveTask(uid, task);
     res = await performItemDownload(uid, row, root, (done, total, okCount) => {
       if (total > 0) {
         task.total = total;
         task.done = done;
         task.failed = Math.max(0, done - okCount);
       }
-      task.message = `${safeName(row.title || row.name || 'media', 'media')} (${okCount}/${total || 1})`;
+      task.message = `${titleSafe} (${okCount}/${total || 1})`;
+      saveTask(uid, task).catch(() => {});
+    }, (bytes) => {
+      const n = Number(bytes || 0);
+      if (!Number.isFinite(n) || n <= 0) return;
+      task.bytes = n;
+      task.message = `${titleSafe} 下载中… ${(n / (1024 * 1024)).toFixed(1)}MB`;
       saveTask(uid, task).catch(() => {});
     });
   } catch (e) {
-    task.message = (e && e.message ? e.message : 'task_error').slice(0, 300);
-    res = { ok: false, path: '', count: 0, total: 1, error: task.message };
+    task.error = (e && e.message ? e.message : 'task_error').slice(0, 300);
+    res = { ok: false, path: '', count: 0, total: 1, error: task.error };
   }
 
   const total = Number(res.total || 0) || 1;
@@ -772,19 +876,33 @@ async function runDownloadItemTask(uid, taskId, row) {
   task.ok = res.ok === true;
   task.path = res.path || '';
   task.count = count;
-  task.error = res.error || '';
+  task.error = res.error || task.error || '';
   task.message = res.ok
-    ? `${safeName(row.title || row.name || 'media', 'media')}/ (${count}个文件)`
-    : (res.error || `${safeName(row.title || row.name || 'media', 'media')} 下载失败`);
+    ? `${titleSafe}/ (${count}个文件)`
+    : (res.error || task.error || `${titleSafe} 下载失败`);
   task.status = 'done';
   task.finishedAt = Date.now();
 
   try {
-    await knex(tableExternalMedia.tableName).where({ uid, id: row.id }).update({
+    const update = {
       download_status: res.ok ? 2 : 3,
       local_path: res.ok ? res.path : null,
       mtime: new Date(),
-    });
+    };
+    // 下载完成后探测本地副本真实宽高并回填（横竖屏推送依赖 width/height）；
+    // hls 条目导入时是 prescanned、宽高写死 0，下载完成正好有本地文件可 ffprobe。
+    if (res.ok && res.path && (row.zone === 'short' || row.zone === 'video')) {
+      try {
+        const probed = await VideoFfprobeUtil.probeVideo(res.path);
+        const w = Number((probed && probed.width) || 0) || 0;
+        const h = Number((probed && probed.height) || 0) || 0;
+        if (w > 0 && h > 0) {
+          update.width = w;
+          update.height = h;
+        }
+      } catch (_) {}
+    }
+    await knex(tableExternalMedia.tableName).where({ uid, id: row.id }).update(update);
   } catch (_) {}
   await saveTask(uid, task);
   return task;
@@ -804,25 +922,63 @@ class ExternalMediaDownloadService {
     return value;
   }
 
+  // ---------- 磁力站地址（按用户持久化） ----------
+
+  async getMagnetSource(user) {
+    const uid = _getUid(user);
+    let val = '';
+    try { val = await tableConfig.getConfigByKey(CONFIG_KEY_MAGNET_SOURCE, uid); } catch (_) {}
+    return String(val || '').trim();
+  }
+
+  async setMagnetSource(user, source) {
+    const uid = _getUid(user);
+    const value = String(source || '').trim().slice(0, 6000);
+    await tableConfig.setConfigByKey(CONFIG_KEY_MAGNET_SOURCE, value, uid);
+    return value;
+  }
+
   // ---------- 外链代理配置（服务级，uid=0 全局） ----------
+
+  /**
+   * 从配置表刷新本进程内存里的外链代理（多 express worker 共享同一份配置）。
+   * force=true 立即读库；否则 2s 内复用上一次读取结果（供图片/分片代理这类高频请求使用）。
+   */
+  async refreshProxyFromConfig(force = false) {
+    const now = Date.now();
+    if (!force && now - _proxyConfigAt < 2000) return netUtil.getCustomProxy();
+    if (_proxyConfigLoading) {
+      try { await _proxyConfigLoading; } catch (_) {}
+      return netUtil.getCustomProxy();
+    }
+    const p = (async () => {
+      try {
+        const saved = String((await tableConfig.getConfigByKey(CONFIG_KEY_PROXY, 0)) || '').trim();
+        netUtil.syncCustomProxy(saved);
+      } catch (_) {}
+      _proxyConfigAt = Date.now();
+    })();
+    _proxyConfigLoading = p;
+    try {
+      await p;
+    } finally {
+      _proxyConfigLoading = null;
+    }
+    return netUtil.getCustomProxy();
+  }
 
   /** 服务启动时恢复自定义代理到网络工具。 */
   async initProxy() {
     try {
-      const saved = await tableConfig.getConfigByKey(CONFIG_KEY_PROXY, 0);
-      netUtil.initCustomProxy(saved || '');
+      await this.refreshProxyFromConfig(true);
     } catch (_) {}
   }
 
   /** 读取代理配置与当前检测状态。 */
   async getProxyStatus() {
-    let saved = '';
-    try {
-      saved = String(await tableConfig.getConfigByKey(CONFIG_KEY_PROXY, 0) || '').trim();
-    } catch (_) {}
-    netUtil.initCustomProxy(saved);
+    await this.refreshProxyFromConfig(true);
     const st = netUtil.proxyStatus();
-    return { saved, ...st };
+    return { saved: netUtil.getCustomProxy(), ...st };
   }
 
   /** 保存代理配置；空值表示清除。返回规范化后的地址。 */
@@ -834,6 +990,8 @@ class ExternalMediaDownloadService {
 
   /** 连通性测试：对目标地址分别走直连与代理各请求一次，返回两条路由的结果。 */
   async testProxy(targetUrl) {
+    // 测试必须基于配置表里最新保存的代理，不能依赖本 worker 可能过期的内存缓存
+    await this.refreshProxyFromConfig(true);
     const url = String(targetUrl || '').trim() || 'https://www.gstatic.com/generate_204';
     async function once(route) {
       const t0 = Date.now();
@@ -975,5 +1133,8 @@ class ExternalMediaDownloadService {
 const externalMediaDownloadService = new ExternalMediaDownloadService();
 module.exports = externalMediaDownloadService;
 
-// 服务加载即恢复已保存的外链代理配置（异步，不阻塞启动）
+// 服务加载即恢复已保存的外链代理配置（异步，不阻塞启动）；启动早期 DB 可能尚未就绪，稍后再补一次
 Promise.resolve(externalMediaDownloadService.initProxy()).catch(() => {});
+setTimeout(() => {
+  externalMediaDownloadService.refreshProxyFromConfig(true).catch(() => {});
+}, 3000);

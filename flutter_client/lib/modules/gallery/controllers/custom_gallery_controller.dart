@@ -132,10 +132,29 @@ class CustomGalleryController extends GetxController {
     super.onClose();
   }
 
+  /// 按当前屏幕实际像素估算预览图尺寸：只拉取屏幕够用的高清预览，
+  /// 避免原图（数千万像素、几 MB）在网络上传输和 CanvasKit 解码造成长时间转圈。
+  int _galleryPreviewSize() {
+    double maxSide = 1920;
+    try {
+      final ctx = Get.context;
+      if (ctx != null) {
+        final mq = MediaQuery.of(ctx);
+        final longest = mq.size.width > mq.size.height
+            ? mq.size.width
+            : mq.size.height;
+        final phys = longest * mq.devicePixelRatio.clamp(1.0, 2.5);
+        if (phys.isFinite && phys > 0) maxSide = phys;
+      }
+    } catch (_) {}
+    return maxSide.round().clamp(1280, 2560);
+  }
+
   /// 设置图片浏览器的图片列表
   set galleryItems(List<Map<String, dynamic>> items) {
     panoramaCandidates.clear();
     _panoramaDetectionInFlight.clear();
+    final previewSize = _galleryPreviewSize();
     for (var item in items) {
       final p = item['path']?.toString().trim() ?? '';
       final existingUrl = item['url']?.toString().trim() ?? '';
@@ -143,7 +162,14 @@ class CustomGalleryController extends GetxController {
       if (p.isNotEmpty &&
           !p.startsWith('http://') &&
           !p.startsWith('https://')) {
-        item['url'] = ApiController.instance.getRawFileUrl(p, isRawFile: isGif);
+        item['url'] = ApiController.instance.getRawFileUrl(
+          p,
+          isRawFile: isGif,
+          size: isGif ? null : previewSize,
+        );
+        // 低清缩略图作为占位：打开图片时先秒显缩略图，再无缝替换为高清预览
+        final thumbUrl = ApiController.instance.getTinyUrl(p);
+        if (thumbUrl.isNotEmpty) item['thumbUrl'] = thumbUrl;
         continue;
       }
       if (existingUrl.isNotEmpty) {

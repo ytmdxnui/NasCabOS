@@ -170,6 +170,8 @@ extension PlayerStreamInfo on PlayerController {
         final res = await HttpUtil.get(
           url,
           headers: token != null ? {'Authorization': 'Bearer $token'} : null,
+          timeout: const Duration(seconds: 30),
+          maxRetries: 1,
         );
         if (!res.isOk) return null;
         final data = res.json;
@@ -202,6 +204,23 @@ extension PlayerStreamInfo on PlayerController {
     await _loadStreamInfoBody(filePath, internalPath);
   }
 
+  /// 起播前先用列表条目自带字段预填时长/大小，避免等待服务端解析
+  void _prefillFileMetaFromItem(Map<String, dynamic> fileInfo) {
+    final dur = fileInfo['duration'];
+    if (dur is num && dur > 0) {
+      _sourceDurationSeconds = dur.round();
+    } else if (dur != null) {
+      final parsed = double.tryParse(dur.toString());
+      if (parsed != null && parsed > 0) _sourceDurationSeconds = parsed.round();
+    }
+    final sz = fileInfo['size'] ?? fileInfo['fileSizeBytes'];
+    if (sz is num) {
+      _sourceFileSizeBytes = sz.toInt();
+    } else if (sz != null) {
+      _sourceFileSizeBytes = int.tryParse(sz.toString());
+    }
+  }
+
   Future<void> _fetchStreamInfo(Map<String, dynamic> fileInfo) async {
     final filePath = fileInfo['path']?.toString() ?? '';
     final internalPath = fileInfo['internalPath']?.toString().trim() ?? '';
@@ -209,6 +228,17 @@ extension PlayerStreamInfo on PlayerController {
     if (p.startsWith('http://') || p.startsWith('https://')) return;
     final body = await _loadStreamInfoBody(filePath, internalPath);
     if (body == null) return;
+    // 异步解析回来后，若播放器已关闭/已切到别的视频则丢弃结果，避免串轨道
+    if (isClosed || _isClosingPlayer) return;
+    final expectedPath = filePath.trim();
+    final curItem =
+        (currentIndex.value >= 0 && currentIndex.value < playlist.length)
+            ? playlist[currentIndex.value]
+            : null;
+    final curPath = curItem == null
+        ? ''
+        : (curItem['path']?.toString() ?? '').trim();
+    if (curPath.isNotEmpty && curPath != expectedPath) return;
     try {
       // 任意来源播放：服务端按文件哈希/路径解析出的喜爱/不喜爱标记目标与状态
       _applyMarkInfoFromStreamInfo(body, filePath);
